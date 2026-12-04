@@ -1,0 +1,51 @@
+# Fork only. Keep this workflow and its instrumentation out of the upstream PR.
+name: HTTP pending response on Windows PR build
+on:
+  push:
+    branches: [ci/http-close-pending-win-pr]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-repeat:
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env:
+      PR_HEAD: 41c4adf9b146b831104cc83df24833161a17f1cf
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify source and original test match the PR
+        shell: pwsh
+        run: |
+          git diff --exit-code $env:PR_HEAD HEAD -- . ':(exclude).github' ':(exclude)test/parallel/test-http-server-close-idle-pending-response-corked.js'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.15'
+          allow-prereleases: true
+      - name: Install NASM
+        run: choco install nasm --yes
+      - name: Select Rust toolchain
+        run: rustup override set 1.88
+      - name: Build Node.js from PR source
+        shell: cmd
+        run: .\vcbuild.bat clang-cl v8temporal
+        env:
+          config_flags: -Gmsvs_error_on_missing_sources=1
+      - name: Compare 1,000 pairs using the built binary
+        shell: pwsh
+        run: |
+          $node = (Resolve-Path 'Release/node.exe').Path
+          Write-Output "$env:PR_HEAD / $env:ImageOS $env:ImageVersion / $node"
+          & $node --version
+          python .github/experiments/67915/repeat.py $node 1000 results
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: windows-pr-build-results
+          path: results/
+          retention-days: 7
