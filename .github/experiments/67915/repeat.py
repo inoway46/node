@@ -9,7 +9,6 @@ import sys
 
 node, count_arg, output = sys.argv[1:]
 count = int(count_arg)
-guard = os.environ["GUARD"]
 tests = {
     "PR 32 MiB": "test/parallel/test-http-server-close-idle-pending-response.js",
     "Corked 2 B": "test/parallel/test-http-server-close-idle-pending-response-corked.js",
@@ -39,20 +38,20 @@ with (out / "runs.jsonl").open("w", encoding="utf-8") as log:
             totals[test][outcome] += 1
             if queue == 0:
                 totals[test]["empty"] += 1
-            log.write(json.dumps(dict(trial=index+1, test=test, guard=guard, queue=queue,
+            log.write(json.dumps(dict(trial=index+1, test=test, queue=queue,
                                       outcome=outcome, code=code, stdout=stdout, stderr=stderr)) + "\n")
         if (index + 1) % 100 == 0:
             log.flush()
             print(f"{index + 1}/{count} pairs", flush=True)
 
-rows = [f"### {guard} guard", "", "| Test | Runs | Pass | Client reset | Other | Empty queue |",
+rows = ["### Unfixed nightly", "", "| Test | Runs | Pass | Client reset | Other | Empty queue |",
         "|---|---:|---:|---:|---:|---:|"]
 ok = True
 for test, stats in totals.items():
     rows.append(f"| {test} | {count} | {stats['pass']} | {stats['reset']} | {stats['other']} | {stats['empty']} |")
-    if stats["other"] or (guard == "pr" and stats["pass"] != count):
+    if stats["other"]:
         ok = False
-    if test == "Corked 2 B" and (stats["empty"] or (guard == "stock" and stats["reset"] != count)):
+    if test == "Corked 2 B" and (stats["empty"] or stats["reset"] != count):
         ok = False
 summary = "\n".join(rows) + "\n"
 print(summary)
