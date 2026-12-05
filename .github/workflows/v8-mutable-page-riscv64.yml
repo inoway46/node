@@ -49,13 +49,13 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 3
           persist-credentials: false
 
       - name: Verify compiler, source hashes and RISC-V interference size
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch --no-tags --depth=1 origin "$BASE"
           mkdir -p evidence
           git diff "$BASE" HEAD -- "$SOURCE" | tee evidence/candidate.patch
           # These blobs match the CL parent and the local Gerrit candidate respectively.
@@ -75,11 +75,12 @@ jobs:
       - name: Reproduce the original layout assertion
         run: |
           set -euo pipefail
-          if make -j4 CC="$CC" CXX="$CXX" CC_host="$CC_host" CXX_host="$CXX_host" node > evidence/before.log 2>&1; then
+          if make -j4 CC="$CC" CXX="$CXX" CC_host="$CC_host" CXX_host="$CXX_host" node 2>&1 | tee evidence/before.log; then
             echo "Expected the original layout assertion to fail."
             exit 1
+          else
+            test "${PIPESTATUS[1]}" -eq 0
           fi
-          tail -60 evidence/before.log
           grep -E 'mutable-page\.cc:[0-9]+:[0-9]+: error: static assertion failed' evidence/before.log
           grep -E 'comparison reduces to .*2 == 3' evidence/before.log
           {
@@ -93,11 +94,7 @@ jobs:
           set -euo pipefail
           git restore --source=HEAD --worktree -- "$SOURCE"
           test "$(git hash-object "$SOURCE")" = 4089d25eb3776671114b5e0650daa1c2647cf191
-          if ! make -j4 CC="$CC" CXX="$CXX" CC_host="$CC_host" CXX_host="$CXX_host" node > evidence/after.log 2>&1; then
-            tail -100 evidence/after.log
-            exit 1
-          fi
-          tail -10 evidence/after.log
+          make -j4 CC="$CC" CXX="$CXX" CC_host="$CC_host" CXX_host="$CXX_host" node 2>&1 | tee evidence/after.log
           riscv64-linux-gnu-readelf -h out/Release/node | tee evidence/elf.log
           grep -Eq 'Machine: +RISC-V' evidence/elf.log
           grep -F 'double-float ABI' evidence/elf.log
