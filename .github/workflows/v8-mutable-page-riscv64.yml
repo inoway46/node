@@ -1,0 +1,127 @@
+# Fork-only validation of V8 CL 8605052. Do not include in an upstream PR.
+name: V8 MutablePage on RISC-V GCC 15.3
+on:
+  push:
+    branches: [ci/v8-mutable-page-riscv64]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    container:
+      image: aosc/aosc-os@sha256:2363d4f69429294993aea01afa4cd57d8806235eb004fd53fa82cc36997520eb
+    defaults:
+      run:
+        shell: bash
+    env:
+      BASE: 2aaf14aeddb1995a2dbc304b3dd03cb8b6d87e80
+      SOURCE: deps/v8/src/heap/mutable-page.cc
+      CC: ccache riscv64-linux-gnu-gcc
+      CXX: ccache riscv64-linux-gnu-g++
+      CC_host: ccache clang
+      CXX_host: ccache clang++
+      AR: riscv64-linux-gnu-ar
+      AR_host: ar
+      CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_GNU_LINKER: riscv64-linux-gnu-gcc
+      CARGO_HOME: /opt/validation-cargo
+      RUSTUP_HOME: /opt/validation-rustup
+      CCACHE_MAXSIZE: 1G
+      LC_ALL: C
+    steps:
+      - name: Install the pinned cross-compiler and build dependencies
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y git curl make pkg-config ccache python-3 flex qemu-riscv64-static \
+            'gcc+cross-riscv64=15.3.0+glibc2.42+5-1' 'llvm-22=22.1.8-2'
+          echo '/usr/lib/llvm-22/bin' >> "$GITHUB_PATH"
+          cd /tmp
+          curl -fsSLo rustup-init https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init
+          echo '20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c  rustup-init' | sha256sum -c -
+          chmod +x rustup-init
+          ./rustup-init -y --profile minimal --default-toolchain 1.99.1 --no-modify-path
+          "$CARGO_HOME/bin/rustup" target add riscv64gc-unknown-linux-gnu
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify compiler, source hashes and RISC-V interference size
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mkdir -p evidence
+          git diff "$BASE" HEAD -- "$SOURCE" | tee evidence/candidate.patch
+          # These blobs match the CL parent and the local Gerrit candidate respectively.
+          test "$(git rev-parse "$BASE:$SOURCE")" = f42fc18d54fc7a9ed177ef1cc109751aa2e1a04f
+          test "$(git hash-object "$SOURCE")" = 4089d25eb3776671114b5e0650daa1c2647cf191
+          git restore --source="$BASE" --worktree -- "$SOURCE"
+          riscv64-linux-gnu-g++ --version | tee evidence/compiler.log
+          test "$(riscv64-linux-gnu-g++ -dumpfullversion)" = 15.3.0
+          riscv64-linux-gnu-g++ -std=c++20 -march=rv64gc -mabi=lp64d -x c++ -fsyntax-only - <<'CPP'
+          #include <new>
+          static_assert(std::hardware_destructive_interference_size == 32);
+          CPP
+          echo "Confirmed: GCC 15.3.0, rv64gc/lp64d, 32-byte interference size."
+          CARGO_BUILD_TARGET=riscv64gc-unknown-linux-gnu ./configure \
+            --dest-cpu=riscv64 --dest-os=linux --cross-compiling --v8-enable-temporal-support
+
+      - name: Reproduce the original layout assertion
+        run: |
+          set -euo pipefail
+          if make -j4 CC="$CC" CXX="$CXX" CC_host="$CC_host" CXX_host="$CXX_host" node > evidence/before.log 2>&1; then
+            echo "Expected the original layout assertion to fail."
+            exit 1
+          fi
+          tail -60 evidence/before.log
+          grep -E 'mutable-page\.cc:[0-9]+:[0-9]+: error: static assertion failed' evidence/before.log
+          grep -E 'comparison reduces to .*2 == 3' evidence/before.log
+          {
+            echo '| Check | Result |'
+            echo '| --- | --- |'
+            echo '| Original layout check on RISC-V GCC 15.3.0 | Reproduced (2 == 3, 32-byte interference size) |'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cross-build the complete Node binary with the CL candidate
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD --worktree -- "$SOURCE"
+          test "$(git hash-object "$SOURCE")" = 4089d25eb3776671114b5e0650daa1c2647cf191
+          if ! make -j4 CC="$CC" CXX="$CXX" CC_host="$CC_host" CXX_host="$CXX_host" node > evidence/after.log 2>&1; then
+            tail -100 evidence/after.log
+            exit 1
+          fi
+          tail -10 evidence/after.log
+          riscv64-linux-gnu-readelf -h out/Release/node | tee evidence/elf.log
+          grep -Eq 'Machine: +RISC-V' evidence/elf.log
+          grep -F 'double-float ABI' evidence/elf.log
+          echo '| Candidate with kInterferenceSize | Full Node/V8 build and link passed (RISC-V ELF, lp64d) |' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Execute the RISC-V binary with QEMU
+        run: |
+          set -euo pipefail
+          runtime_dirs=()
+          for lib in libstdc++.so.6 libgcc_s.so.1 libatomic.so.1 libc.so.6 libm.so.6; do
+            lib_path=$(riscv64-linux-gnu-g++ "-print-file-name=$lib")
+            test -f "$lib_path"
+            runtime_dirs+=("$(dirname "$(realpath "$lib_path")")")
+          done
+          lib_path=$(IFS=:; echo "${runtime_dirs[*]}")
+          qemu-riscv64-static -cpu rv64,v=false -L "$(riscv64-linux-gnu-gcc -print-sysroot)" \
+            -E "LD_LIBRARY_PATH=$lib_path" out/Release/node -e \
+            "const assert = require('node:assert/strict'); assert.equal(process.arch, 'riscv64'); console.log(process.version, process.arch, process.versions.v8)" \
+            | tee evidence/qemu.log
+          echo "| QEMU smoke test | $(cat evidence/qemu.log) |" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutable-page-riscv64-build-logs
+          path: evidence/
+          retention-days: 7
