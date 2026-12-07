@@ -1,0 +1,76 @@
+# Fork-only validation for PR #67337.
+name: Retry C++ CodeQL
+
+on:
+  push:
+    branches: [ci/codeql-cpp-2.27.6]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    if: github.repository == 'inoway46/node'
+    name: C++ (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [autobuild, manual, none]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: d8d96eb271ce803b1fdc110a4e6cb677e83fef3a
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        id: init
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        with:
+          languages: cpp
+          tools: linked
+          # The upstream autobuild workflow leaves build-mode unset.
+          build-mode: ${{ matrix.mode != 'autobuild' && matrix.mode || '' }}
+          config-file: ./.github/codeql-config.yml
+
+      - name: Autobuild
+        if: matrix.mode == 'autobuild'
+        uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+
+      - name: Build Node.js
+        if: matrix.mode == 'manual'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./configure 2>&1 | tee "$RUNNER_TEMP/configure.log"
+          make -j4 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Perform CodeQL Analysis
+        id: analyze
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        with:
+          upload: never
+          upload-database: false
+
+      - name: Record result
+        if: always()
+        env:
+          MODE: ${{ matrix.mode }}
+          CLI_VERSION: ${{ steps.init.outputs.codeql-version }}
+          ANALYSIS: ${{ steps.analyze.outcome }}
+        run: |
+          printf '| Mode | CodeQL CLI | Analysis |\n|---|---|---|\n| %s | %s | %s |\n' \
+            "$MODE" "$CLI_VERSION" "$ANALYSIS" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save manual build logs
+        if: always() && matrix.mode == 'manual'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: manual-build-logs
+          path: |
+            ${{ runner.temp }}/configure.log
+            ${{ runner.temp }}/build.log
+          retention-days: 7
