@@ -1,0 +1,53 @@
+name: CodeQL C++ with shared V8 (-j4)
+on:
+  push:
+    branches: [experiment/codeql-shared-v8-j4]
+    paths: [.github/workflows/codeql-shared-v8-j4.yml]
+permissions:
+  contents: read
+jobs:
+  analyze:
+    if: github.repository == 'inoway46/node'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
+      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866
+        with:
+          name: nodejs
+          skipPush: true
+      - name: Prepare shared dependencies and verify cached V8
+        run: |
+          drv=$(nix-instantiate -E '(import ./tools/nix/ci-shell.nix { withPerfetto = true; }).v8Derivation')
+          path=$(nix-store -q --outputs "$drv")
+          nix copy --extra-experimental-features nix-command --from https://nodejs.cachix.org "$path"
+          nix-shell tools/nix/ci-shell.nix --arg withPerfetto true --arg ninja null --run 'true'
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934
+        with:
+          languages: cpp
+          build-mode: manual
+          config-file: ./.github/codeql-config.yml
+          db-location: ${{ runner.temp }}/codeql-db
+      - name: Build Node with shared libraries
+        run: nix-shell tools/nix/ci-shell.nix --arg withPerfetto true --arg ninja null --run './configure $CONFIG_FLAGS && make -j4 node'
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934
+        with:
+          upload: never
+      - name: Count Node source files in the CodeQL source archive
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from zipfile import ZipFile
+          root = Path(os.environ["GITHUB_WORKSPACE"])
+          files = {p.relative_to(root).as_posix() for p in (root / "src").rglob("*.cc")}
+          prefix = str(root).strip("/") + "/"
+          with ZipFile(Path(os.environ["RUNNER_TEMP"]) / "codeql-db/cpp/src.zip") as archive:
+              extracted = {name.lstrip("/").removeprefix(prefix) for name in archive.namelist()}
+          count = len(files & extracted)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"CodeQL source archive contains {count}/{len(files)} src/**/*.cc files.", file=summary)
+          assert count, "No Node src/*.cc files found in the CodeQL source archive"
+          PY
