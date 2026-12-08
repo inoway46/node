@@ -1,0 +1,169 @@
+# Fork-only diagnostic for nodejs/node#67337.
+name: Compare CodeQL C++ build memory
+
+on:
+  push:
+    branches: [ci/codeql-cpp-memory]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    if: github.repository == 'inoway46/node'
+    name: C++ (make -j${{ matrix.jobs }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        jobs: [4, 2]
+    env:
+      MAKE_JOBS: ${{ matrix.jobs }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: d8d96eb271ce803b1fdc110a4e6cb677e83fef3a
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        id: init
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        with:
+          languages: cpp
+          tools: linked
+          build-mode: manual
+          config-file: ./.github/codeql-config.yml
+
+      - name: Prepare memory sampler
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/sample-memory.py" <<'PY'
+          import json
+          import os
+          import shutil
+          import time
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          proc = Path("/proc")
+
+          def counters(path):
+              return {k.rstrip(":"): int(v) for k, v, *_ in
+                      (line.split() for line in path.read_text().splitlines())}
+
+          def cgroup_directory():
+              for line in (proc / "self/cgroup").read_text().splitlines():
+                  if line.startswith("0::"):
+                      return Path("/sys/fs/cgroup") / line[3:].lstrip("/")
+
+          cgroup = cgroup_directory()
+          events_path = cgroup / "memory.events" if cgroup else None
+          pressure_path = proc / "pressure/memory"
+          if not pressure_path.is_file() and cgroup:
+              pressure_path = cgroup / "memory.pressure"
+          print("Memory PSI source:", pressure_path if pressure_path.is_file() else "unavailable", flush=True)
+
+          def cgroup_kills():
+              if events_path and events_path.is_file():
+                  return counters(events_path).get("oom_kill")
+
+          def build_processes():
+              result = []
+              for process in proc.glob("[0-9]*"):
+                  try:
+                      name = (process / "comm").read_text().strip()
+                      if name not in {"extractor", "cc1plus", "clang", "clang++"} and not name.startswith("clang-"):
+                          continue
+                      status = (process / "status").read_text().splitlines()
+                  except (FileNotFoundError, ProcessLookupError, PermissionError):
+                      continue
+                  for line in status:
+                      if line.startswith("VmRSS:"):
+                          result.append([name, int(process.name), int(line.split()[1]) // 1024])
+              return sorted(result, key=lambda row: row[1])
+
+          def sample():
+              mem = counters(proc / "meminfo")
+              psi = {}
+              if pressure_path.is_file():
+                  for line in pressure_path.read_text().splitlines():
+                      kind, *values = line.split()
+                      psi[kind] = float(dict(v.split("=") for v in values)["avg10"])
+              return {
+                  "utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                  "available_MiB": mem["MemAvailable"] // 1024,
+                  "swap_used_MiB": (mem["SwapTotal"] - mem["SwapFree"]) // 1024,
+                  "memory_PSI_avg10_pct": psi,
+                  "vm_oom_kill": counters(proc / "vmstat")["oom_kill"],
+                  "cgroup_oom_kill": cgroup_kills(),
+                  "disk_free_MiB": shutil.disk_usage(".").free // (1024 * 1024),
+                  "processes_name_pid_rss_MiB": build_processes(),
+              }
+
+          with (Path(os.environ["RUNNER_TEMP"]) / "memory.jsonl").open("a", buffering=1) as log:
+              while True:
+                  row = json.dumps(sample(), separators=(",", ":"))
+                  print("MEMORY", row, flush=True)
+                  print(row, file=log)
+                  time.sleep(10)
+          PY
+
+      - name: Build Node.js and record memory pressure
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -u "$RUNNER_TEMP/sample-memory.py" &
+          sampler=$!
+          sudo -n journalctl -k --follow --lines=0 --output=short-iso \
+            --grep='(?i)out of memory|oom.kill|killed process' &
+          journal=$!
+          trap 'kill "$sampler" "$journal" 2>/dev/null || true' EXIT
+          # Require a baseline before configure and make start.
+          until [[ -s "$RUNNER_TEMP/memory.jsonl" ]]; do
+            kill -0 "$sampler"
+            sleep 1
+          done
+          ./configure 2>&1 | tee "$RUNNER_TEMP/configure.log"
+          make -j"$MAKE_JOBS" 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Perform CodeQL Analysis
+        id: analyze
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        with:
+          upload: never
+          upload-database: false
+
+      - name: Summarize result
+        if: always()
+        env:
+          CLI: ${{ steps.init.outputs.codeql-version }}
+          BUILD: ${{ steps.build.outcome }}
+          ANALYSIS: ${{ steps.analyze.outcome }}
+        run: |
+          printf '| make jobs | CLI | Build | Analysis |\n|---|---|---|---|\n| %s | %s | %s | %s |\n' \
+            "$MAKE_JOBS" "$CLI" "$BUILD" "$ANALYSIS" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -s "$RUNNER_TEMP/memory.jsonl" ]]; then
+            echo >> "$GITHUB_STEP_SUMMARY"
+            jq -sr '
+              ["Samples", "Min available MiB", "Peak full PSI avg10 (%)", "VM OOM kills during sampling"],
+              ["---", "---", "---", "---"],
+              [length, (map(.available_MiB) | min), ((map(.memory_PSI_avg10_pct.full) | max) // "unavailable"),
+               (last.vm_oom_kill - first.vm_oom_kill)]
+              | "| " + (map(tostring) | join(" | ")) + " |"
+            ' "$RUNNER_TEMP/memory.jsonl" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Save samples and build logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: codeql-memory-j${{ matrix.jobs }}
+          path: |
+            ${{ runner.temp }}/memory.jsonl
+            ${{ runner.temp }}/configure.log
+            ${{ runner.temp }}/build.log
+          retention-days: 7
