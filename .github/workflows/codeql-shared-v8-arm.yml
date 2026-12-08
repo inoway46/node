@@ -1,0 +1,110 @@
+# Fork-only ARM verification for PR #67337. Do not include in the upstream PR.
+name: Verify CodeQL C++ on ARM with shared V8
+
+on:
+  push:
+    branches: [ci/codeql-shared-v8-arm]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    if: github.repository == 'inoway46/node'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877  # v32.1.0
+
+      - name: Check the default ARM V8 derivation
+        id: cache
+        run: |
+          test "$(uname -m)" = aarch64
+          drv=$(nix-instantiate -E '(import ./tools/nix/ci-shell.nix {}).v8Derivation')
+          path=$(nix-store --query --outputs "$drv")
+          name=$(basename "$path")
+          url="https://nodejs.cachix.org/${name%%-*}.narinfo"
+          status=$(curl --head --silent --show-error --retry 2 -o /dev/null -w '%{http_code}' "$url")
+          case "$status" in
+            200) mode=manual ;;
+            404) mode=none ;;
+            *) echo "::error::V8 cache lookup returned HTTP $status"; exit 1 ;;
+          esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+          {
+            echo '| Runner | V8 cache response | C++ build mode |'
+            echo '| --- | --- | --- |'
+            echo "| $(uname -m) | HTTP $status | $mode |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866  # v17
+        if: steps.cache.outputs.mode == 'manual'
+        with:
+          name: nodejs
+          skipPush: true
+
+      - name: Prepare cached V8 and shared dependencies before tracing
+        if: steps.cache.outputs.mode == 'manual'
+        env:
+          V8_PATH: ${{ steps.cache.outputs.path }}
+        run: |
+          nix copy --extra-experimental-features nix-command --from https://nodejs.cachix.org "$V8_PATH"
+          nix-shell tools/nix/ci-shell.nix --arg ninja null --run true
+
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        with:
+          languages: cpp
+          build-mode: ${{ steps.cache.outputs.mode }}
+          config-file: ./.github/codeql-config.yml
+          db-location: ${{ runner.temp }}/codeql-db
+
+      - name: Trace the Node.js build
+        if: steps.cache.outputs.mode == 'manual'
+        run: |
+          set -o pipefail
+          # CONFIG_FLAGS is provided and expanded inside nix-shell.
+          # shellcheck disable=SC2016
+          nix-shell tools/nix/ci-shell.nix --arg ninja null \
+            --run './configure $CONFIG_FLAGS && make -j4 node' 2>&1 | tee "$RUNNER_TEMP/arm-build.log"
+
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        with:
+          upload: never
+
+      - name: Verify Node.js C++ files in the traced database
+        if: steps.cache.outputs.mode == 'manual'
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          root = Path(os.environ["GITHUB_WORKSPACE"])
+          sources = {p.relative_to(root).as_posix() for p in (root / "src").rglob("*.cc")}
+          prefix = root.as_posix().lstrip("/") + "/"
+          with ZipFile(Path(os.environ["RUNNER_TEMP"]) / "codeql-db/cpp/src.zip") as archive:
+              extracted = {name.lstrip("/").removeprefix(prefix) for name in archive.namelist()}
+          count = len(sources & extracted)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"\nCodeQL recorded {count}/{len(sources)} Node.js src/**/*.cc files.", file=summary)
+          if not count:
+              raise SystemExit("The traced database contains no Node.js src/**/*.cc files")
+          PY
+
+      - name: Save build log
+        if: always() && steps.cache.outputs.mode == 'manual'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: arm-build-log
+          path: ${{ runner.temp }}/arm-build.log
+          if-no-files-found: ignore
+          retention-days: 7
