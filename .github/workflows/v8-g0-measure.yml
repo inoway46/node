@@ -1,0 +1,121 @@
+# Fork-only experiment. Do not include in the PR.
+name: Measure V8 on macOS arm64
+
+on:
+  workflow_call:
+    inputs:
+      phase:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    if: github.repository == 'inoway46/node'
+    runs-on: macos-latest
+    timeout-minutes: 360
+    env:
+      PHASE: ${{ inputs.phase }}
+      CACHE_DIR: /nix/var/cache/v8-g0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/ci-v8-g0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: source-${{ inputs.phase }}
+          path: tarballs
+      - name: Check runner and source
+        run: |
+          test "$(uname -m)" = arm64
+          mkdir -p logs "$RUNNER_TEMP/source"
+          sw_vers | tee logs/runner.txt
+          sysctl hw.ncpu hw.memsize | tee -a logs/runner.txt
+          tar xzf tarballs/*.tar.gz -C "$RUNNER_TEMP/source" --strip-components=1
+          echo "TAR_DIR=$RUNNER_TEMP/source" >> "$GITHUB_ENV"
+          cd "$RUNNER_TEMP/source"
+          grep v8_embedder_string common.gypi
+          if [[ "$PHASE" == pr ]]; then
+            grep -F "'v8_embedder_string': '-node.5'" common.gypi
+            grep -F 'static_assert(kInterferenceSize < 64' deps/v8/src/heap/mutable-page.cc
+          else
+            grep -F "'v8_embedder_string': '-node.4'" common.gypi
+            grep -F 'kOffsetOfFirstFastField / std::hardware_destructive_interference_size' deps/v8/src/heap/mutable-page.cc
+          fi
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
+        with:
+          extra_nix_config: |
+            sandbox = true
+            extra-sandbox-paths = ${{ env.CACHE_DIR }}
+      - name: Prepare sandbox cache
+        run: sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0777 "$CACHE_DIR"
+      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866
+        with:
+          name: nodejs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: inputs.phase == 'pr'
+        with:
+          name: base-ccache
+      - name: Restore only the base compiler cache from this run
+        if: inputs.phase == 'pr'
+        shell: bash
+        run: |
+          zstd -dc cache.tar.zst | tar xf - -C "$CACHE_DIR"
+          sudo chmod -R a+rwX "$CACHE_DIR"
+          du -sh "$CACHE_DIR"
+
+      - name: Measure V8
+        shell: bash
+        run: bash .github/ci-v8-g0/measure.sh
+      - name: Pack base compiler cache
+        if: inputs.phase == 'base'
+        shell: bash
+        run: |
+          sudo chmod -R a+rX "$CACHE_DIR"
+          tar cf - -C "$CACHE_DIR" . | zstd -T0 -1 -o cache.tar.zst
+          echo "Compressed cache size $(wc -c < cache.tar.zst) bytes" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.phase == 'base'
+        with:
+          name: base-ccache
+          path: cache.tar.zst
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+          compression-level: 0
+
+      - name: Configure sccache for Node.js as in test-shared
+        if: inputs.phase == 'pr'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          script: |
+            core.exportVariable('SCCACHE_GHA_ENABLED', 'on');
+            for (const key of ['ACTIONS_CACHE_SERVICE_V2', 'ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_TOKEN']) {
+              core.exportVariable(key, process.env[key] || '');
+            }
+      - name: Build and test Node.js against the measured V8
+        if: inputs.phase == 'pr'
+        shell: bash
+        env:
+          FLAKY_TESTS: keep_retrying
+        run: |
+          # Expand the make arguments inside nix-shell.
+          # shellcheck disable=SC2016
+          nix-shell .github/ci-v8-g0/experiment.nix -A node --argstr tarDir "$TAR_DIR" \
+            -I "nixpkgs=$TAR_DIR/tools/nix/pkgs.nix" --pure --keep TAR_DIR --keep FLAKY_TESTS \
+            --keep SCCACHE_GHA_ENABLED --keep ACTIONS_CACHE_SERVICE_V2 --keep ACTIONS_RESULTS_URL --keep ACTIONS_RUNTIME_TOKEN \
+            --run '
+              make -C "$TAR_DIR" run-ci -j4 V=1 TEST_CI_ARGS="-p actions --measure-flakiness 9 --skip-tests=$CI_SKIP_TESTS"
+            ' 2>&1 | tee logs/node.log
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: v8-g0-${{ inputs.phase }}-logs
+          path: logs/
+          retention-days: 7
+          overwrite: true
