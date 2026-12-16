@@ -6,9 +6,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  compare:
+  build:
+    concurrency: http-67959-release-binaries
     if: github.repository == 'inoway46/node' && github.ref == 'refs/heads/ci/http-67959-push'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -16,43 +18,132 @@ jobs:
       run:
         shell: bash
     env:
-      RUNS: '20'
-      DURATION: '5'
+      BASE: 408fdc5efbef29da2fece096638e3f12af43f66b
+      PR: a65ca7c15e2d8247d081be0d5064f743559a7af4
+    outputs:
+      name: ${{ steps.lookup.outputs.name }}
+      source: ${{ steps.lookup.outputs.source }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 5
 
-      - name: Build three release binaries with the same toolchain
+      - name: Find matching binaries from this fork branch
+        id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir logs
+          # Bump v1 when changing the build recipe or compiler.
+          key=$({
+            echo "$BASE $PR"
+            git ls-tree HEAD | awk '$4 != ".github" && $4 != "benchmark" && $4 != "test"'
+          } | sha256sum | cut -d' ' -f1)
+          name="http-67959-ubuntu24-x64-v1-$key"
+          source=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name" |
+            jq -r --arg branch "$GITHUB_REF_NAME" --arg name "$name" --argjson repo "$GITHUB_REPOSITORY_ID" '
+              [.artifacts[] | select(.name == $name and .expired == false and
+                .workflow_run.head_repository_id == $repo and .workflow_run.head_branch == $branch)]
+              | max_by(.created_at) | .workflow_run.id // empty')
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          if [[ -n "$source" ]]; then
+            echo "Reusing [binaries from run $source]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$source)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Building $name" >> "$GITHUB_STEP_SUMMARY"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            source=$GITHUB_RUN_ID
+          fi
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare the three versions of outgoing.js
+        if: steps.lookup.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
           file=lib/internal/http/outgoing.js
-          base=408fdc5efbef29da2fece096638e3f12af43f66b
-          pr=a65ca7c15e2d8247d081be0d5064f743559a7af4
-          git show "$base:$file" | sed 's/this\.outputData\.unshift({/this.outputData.push({/' | cmp - "$file"
+          for variant in base pr; do
+            ref=$BASE
+            if [[ "$variant" == pr ]]; then ref=$PR; fi
+            gh api "repos/$GITHUB_REPOSITORY/contents/$file?ref=$ref" \
+              -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/$variant.js"
+          done
+          sed 's/this\.outputData\.unshift({/this.outputData.push({/' "$RUNNER_TEMP/base.js" | cmp - "$file"
+          cp "$file" "$RUNNER_TEMP/push.js"
+
+      - name: Build three release binaries with the same toolchain
+        if: steps.lookup.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          mkdir logs bins
+          file=lib/internal/http/outgoing.js
           ./configure 2>&1 | tee logs/configure.log
           for variant in base pr push; do
-            case "$variant" in
-              base) ref=$base ;;
-              pr) ref=$pr ;;
-              push) ref=HEAD ;;
-            esac
-            git show "$ref:$file" > "$file"
+            cp "$RUNNER_TEMP/$variant.js" "$file"
             make -j4 node 2>&1 | tee "logs/build-$variant.log"
-            mkdir "$RUNNER_TEMP/$variant-bin"
-            bin="$RUNNER_TEMP/$variant-bin/node"
+            bin="bins/$variant-bin/node"
+            mkdir -p "$(dirname "$bin")"
             cp out/Release/node "$bin"
             "$bin" -e "process.stdout.write(process.binding('natives')['internal/http/outgoing'])" | cmp - "$file"
           done
           git diff --exit-code -- "$file"
+          (cd bins && sha256sum ./*-bin/node > SHA256SUMS)
+          sed 's/^/    /' bins/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: steps.lookup.outputs.build == 'true'
+        with:
+          name: ${{ steps.lookup.outputs.name }}
+          path: bins/
+          if-no-files-found: error
+          retention-days: 30
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always() && steps.lookup.outputs.build == 'true'
+        with:
+          name: build-logs-${{ github.run_attempt }}
+          path: logs/
+          retention-days: 7
+
+  compare:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [tests, standard, extra]
+    defaults:
+      run:
+        shell: bash
+    env:
+      SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.build.outputs.source }}
+          name: ${{ needs.build.outputs.name }}
+          path: ${{ runner.temp }}/binaries
+      - name: Verify and restore executables
+        run: |
+          set -euo pipefail
+          mkdir logs
+          cd "$RUNNER_TEMP/binaries"
+          sha256sum -c SHA256SUMS
+          chmod +x ./*-bin/node
+          cp SHA256SUMS "$GITHUB_WORKSPACE/logs/"
+          echo "BIN_DIR=$PWD" >> "$GITHUB_ENV"
 
       - name: Check response order and run HTTP tests
+        if: matrix.suite == 'tests'
         run: |
           set -euo pipefail
           test_file=test/parallel/test-http-pipeline-informational-order.js
-          if NO_COLOR=1 "$RUNNER_TEMP/base-bin/node" "$test_file" > logs/base.log 2>&1; then
+          if NO_COLOR=1 "$BIN_DIR/base-bin/node" "$test_file" > logs/base.log 2>&1; then
             echo 'Expected the unmodified version to fail'
             exit 1
           fi
@@ -61,9 +152,9 @@ jobs:
           grep -Fq "+ 'HTTP/1.1 200 OK" logs/base.log
           grep -Fq -- "- 'HTTP/1.1 100 Continue" logs/base.log
           for variant in pr push; do
-            "$RUNNER_TEMP/$variant-bin/node" "$test_file" 2>&1 | tee "logs/$variant.log"
+            "$BIN_DIR/$variant-bin/node" "$test_file" 2>&1 | tee "logs/$variant.log"
           done
-          python3 tools/test.py -j4 --shell="$RUNNER_TEMP/push-bin/node" -p dots 'parallel/test-http-*' 2>&1 | tee logs/http.log
+          python3 tools/test.py -j4 --shell="$BIN_DIR/push-bin/node" -p dots 'parallel/test-http-*' 2>&1 | tee logs/http.log
           {
             echo '| Version | Response order |'
             echo '| --- | --- |'
@@ -75,31 +166,45 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install the PR benchmark driver
+        if: matrix.suite != 'tests'
         run: |
           npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund --no-save autocannon@8.0.0
 
-      - name: Compare normal 1 KiB responses against both baselines
+      - name: Compare push against both baselines
+        if: matrix.suite != 'tests'
         run: |
           set -euo pipefail
-          export PATH="$RUNNER_TEMP/base-bin:$RUNNER_TEMP/driver/node_modules/.bin:$PATH"
+          export PATH="$BIN_DIR/base-bin:$RUNNER_TEMP/driver/node_modules/.bin:$PATH"
           autocannon --version
-          for old in base pr; do
-            node benchmark/compare.js --old "$RUNNER_TEMP/$old-bin/node" --new "$RUNNER_TEMP/push-bin/node" \
-              --filter simple.js --set benchmarker=autocannon --set len=1024 --set chunks=1 \
-              --set chunkedEnc=0 --set c=50 --set duration="$DURATION" --runs "$RUNS" \
-              --no-progress --analyze --csv "logs/$old-vs-push.csv" http 2>&1 | tee "logs/$old-vs-push.log"
-            test "$(wc -l < "logs/$old-vs-push.csv")" -eq "$((4 * RUNS + 1))"
-            {
-              echo "### push relative to $old (base = unshift, pr = _writeRaw)"
-              echo '```'
-              cat "logs/$old-vs-push.log"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          done
+          # Arguments: label, runs, seconds, bytes, chunks, number of body types, extra flags.
+          compare() {
+            local label=$1 runs=$2 duration=$3 len=$4 chunks=$5 types=$6 old log
+            shift 6
+            for old in base pr; do
+              log="logs/$label-$old-vs-push"
+              node benchmark/compare.js --old "$BIN_DIR/$old-bin/node" --new "$BIN_DIR/push-bin/node" \
+                --filter simple.js --set benchmarker=autocannon --set len="$len" --set chunks="$chunks" \
+                --set chunkedEnc=0 --set c=50 --set duration="$duration" --runs "$runs" "$@" \
+                --no-progress --analyze --csv "$log.csv" http 2>&1 | tee "$log.log"
+              test "$(wc -l < "$log.csv")" -eq "$((2 * types * runs + 1))"
+              {
+                echo "### $label, push relative to $old (base = unshift, pr = _writeRaw)"
+                echo '```'
+                cat "$log.log"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            done
+          }
+          if [[ "$SUITE" == standard ]]; then
+            compare standard 20 5 1024 1 2
+          else
+            compare tiny 8 3 4 1 1 --set type=buffer
+            compare multi 8 3 1024 4 1 --set type=buffer
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
-          name: http-header-queue
+          name: http-header-queue-${{ matrix.suite }}-${{ github.run_attempt }}
           path: logs/
           retention-days: 7
