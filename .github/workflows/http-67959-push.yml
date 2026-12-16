@@ -18,6 +18,8 @@ jobs:
       run:
         shell: bash
     env:
+      # Reuse the exact binaries for this follow-up. Never rebuild on a miss.
+      REUSE_RUN: '49796616210'
       BASE: 408fdc5efbef29da2fece096638e3f12af43f66b
       PR: a65ca7c15e2d8247d081be0d5064f743559a7af4
     outputs:
@@ -45,6 +47,10 @@ jobs:
               [.artifacts[] | select(.name == $name and .expired == false and
                 .workflow_run.head_repository_id == $repo and .workflow_run.head_branch == $branch)]
               | max_by(.created_at) | .workflow_run.id // empty')
+          if [[ -n "${REUSE_RUN:-}" && "$source" != "$REUSE_RUN" ]]; then
+            echo "::error::Expected binaries from run $REUSE_RUN, found ${source:-none}"
+            exit 1
+          fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
           if [[ -n "$source" ]]; then
             echo "Reusing [binaries from run $source]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$source)" >> "$GITHUB_STEP_SUMMARY"
@@ -112,7 +118,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [tests, standard, extra]
+        suite: [multi30]
     defaults:
       run:
         shell: bash
@@ -170,17 +176,19 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund --no-save autocannon@8.0.0
 
-      - name: Compare push against both baselines
+      - name: Compare HTTP response throughput
         if: matrix.suite != 'tests'
         run: |
           set -euo pipefail
           export PATH="$BIN_DIR/base-bin:$RUNNER_TEMP/driver/node_modules/.bin:$PATH"
           autocannon --version
+          baselines=(base pr)
+          if [[ "$SUITE" == multi30 ]]; then baselines=(pr); fi
           # Arguments: label, runs, seconds, bytes, chunks, number of body types, extra flags.
           compare() {
             local label=$1 runs=$2 duration=$3 len=$4 chunks=$5 types=$6 old log
             shift 6
-            for old in base pr; do
+            for old in "${baselines[@]}"; do
               log="logs/$label-$old-vs-push"
               node benchmark/compare.js --old "$BIN_DIR/$old-bin/node" --new "$BIN_DIR/push-bin/node" \
                 --filter simple.js --set benchmarker=autocannon --set len="$len" --set chunks="$chunks" \
@@ -195,7 +203,9 @@ jobs:
               } >> "$GITHUB_STEP_SUMMARY"
             done
           }
-          if [[ "$SUITE" == standard ]]; then
+          if [[ "$SUITE" == multi30 ]]; then
+            compare multi 30 5 1024 4 1 --set type=buffer
+          elif [[ "$SUITE" == standard ]]; then
             compare standard 20 5 1024 1 2
           else
             compare tiny 8 3 4 1 1 --set type=buffer
