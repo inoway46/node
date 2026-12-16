@@ -1,0 +1,168 @@
+# Fork-only cache experiment. Do not include in the upstream PR.
+name: Measure cache lookup-only access times
+
+on:
+  push:
+    branches: [ci/cache-lookup-only]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  PREFIX: lookup-test-${{ github.run_id }}-${{ github.run_attempt }}-
+
+jobs:
+  seed:
+    if: github.repository == 'inoway46/node' && github.ref == 'refs/heads/ci/cache-lookup-only'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Create a tiny cache payload
+        run: |
+          mkdir probe-data
+          printf '%s\n' "$PREFIX" > probe-data/value
+
+      - name: Save idle sample
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: probe-data
+          key: ${{ env.PREFIX }}idle-seed
+
+      - name: Save exact sample
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: probe-data
+          key: ${{ env.PREFIX }}exact-seed
+
+      - name: Save prefix sample
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: probe-data
+          key: ${{ env.PREFIX }}prefix-seed
+
+      - name: Save full sample
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: probe-data
+          key: ${{ env.PREFIX }}full-seed
+
+  measure:
+    needs: seed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Record IDs and access times before any lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir logs
+          cat > snapshot.sh <<'SCRIPT'
+          set -euo pipefail
+          gh api -X GET "repos/$GITHUB_REPOSITORY/actions/caches" -f ref="$GITHUB_REF" -f key="$PREFIX" \
+            | jq -e --arg p "$PREFIX" '
+              [.actions_caches[] | select(.key | startswith($p))
+                | {key, id, version, created_at, last_accessed_at, size_in_bytes}]
+              | sort_by(.key)'
+          SCRIPT
+          for _ in {1..12}; do
+            bash snapshot.sh > logs/before.json
+            if jq -e 'length == 4' logs/before.json >/dev/null; then break; fi
+            sleep 5
+          done
+          jq -e 'length == 4' logs/before.json
+          test ! -e probe-data/value
+          sleep 65
+          date -u +%FT%TZ | tee logs/start.txt
+
+      - name: Look up the exact key without downloading
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: exact
+        with:
+          path: probe-data
+          key: ${{ env.PREFIX }}exact-seed
+          lookup-only: true
+          fail-on-cache-miss: true
+
+      - name: Check exact hit and absence of files
+        env:
+          MATCH: ${{ steps.exact.outputs.cache-matched-key }}
+        run: |
+          test "$MATCH" = "${PREFIX}exact-seed"
+          test ! -e probe-data/value
+          date -u +%FT%TZ | tee logs/after-exact.txt
+
+      - name: Look up a prior key using restore-keys without downloading
+        id: prefix
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: probe-data
+          key: ${{ env.PREFIX }}prefix-new
+          restore-keys: ${{ env.PREFIX }}prefix-
+          lookup-only: true
+          fail-on-cache-miss: true
+
+      - name: Check fallback hit and absence of files
+        env:
+          MATCH: ${{ steps.prefix.outputs.cache-matched-key }}
+        run: |
+          test "$MATCH" = "${PREFIX}prefix-seed"
+          test ! -e probe-data/value
+          date -u +%FT%TZ | tee logs/after-prefix.txt
+
+      - name: Restore the positive control with download
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: probe-data
+          key: ${{ env.PREFIX }}full-seed
+          fail-on-cache-miss: true
+
+      - name: Verify downloaded content and compare access times
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          test "$(cat probe-data/value)" = "$PREFIX"
+          date -u +%FT%TZ | tee logs/after-full.txt
+          for attempt in {1..18}; do
+            bash snapshot.sh > "logs/snapshot-$attempt.json"
+            cp "logs/snapshot-$attempt.json" logs/after.json
+            if jq -e -s '.[0] as $b | .[1] as $a |
+              [$a[] as $x | $b[] | select(.id == $x.id and .last_accessed_at != $x.last_accessed_at)] |
+              length >= 3' logs/before.json logs/after.json >/dev/null; then break; fi
+            sleep 10
+          done
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import datetime as dt
+          import json, os, pathlib
+          def read(name):
+              rows = json.loads(pathlib.Path("logs", name + ".json").read_text())
+              return {r["key"].removeprefix(os.environ["PREFIX"]).removesuffix("-seed"): r for r in rows}
+          def timestamp(text):
+              return dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+          before, after = read("before"), read("after")
+          start = timestamp(pathlib.Path("logs/start.txt").read_text().strip())
+          assert set(before) == set(after) == {"idle", "exact", "prefix", "full"}
+          print("| Mode | ID | Before (UTC) | After (UTC) | Advanced | Downloaded |")
+          print("|---|---|---|---|---|---|")
+          changed = {}
+          for mode in ("idle", "exact", "prefix", "full"):
+              b, a = before[mode], after[mode]
+              assert all(b[k] == a[k] for k in ("id", "version", "created_at", "size_in_bytes"))
+              t0, t1 = b["last_accessed_at"], a["last_accessed_at"]
+              changed[mode] = timestamp(t1) > timestamp(t0)
+              if changed[mode]:
+                  assert timestamp(t1) >= start - dt.timedelta(seconds=5)
+              print(f"| {mode} | {a['id']} | {t0} | {t1} | {changed[mode]} | {mode == 'full'} |")
+          if changed["idle"] or not changed["full"]:
+              raise SystemExit("Inconclusive control timestamps")
+          PY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: lookup-access-times-${{ github.run_attempt }}
+          path: logs/
+          retention-days: 7
