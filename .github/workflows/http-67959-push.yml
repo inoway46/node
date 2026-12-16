@@ -1,0 +1,105 @@
+# Fork only. Do not include in the upstream PR.
+name: Compare HTTP header queue strategies
+on:
+  push:
+    branches: [ci/http-67959-push]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.repository == 'inoway46/node' && github.ref == 'refs/heads/ci/http-67959-push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUNS: '20'
+      DURATION: '5'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+
+      - name: Build three release binaries with the same toolchain
+        run: |
+          set -euo pipefail
+          mkdir logs
+          file=lib/internal/http/outgoing.js
+          base=408fdc5efbef29da2fece096638e3f12af43f66b
+          pr=a65ca7c15e2d8247d081be0d5064f743559a7af4
+          git show "$base:$file" | sed 's/this\.outputData\.unshift({/this.outputData.push({/' | cmp - "$file"
+          ./configure 2>&1 | tee logs/configure.log
+          for variant in base pr push; do
+            case "$variant" in
+              base) ref=$base ;;
+              pr) ref=$pr ;;
+              push) ref=HEAD ;;
+            esac
+            git show "$ref:$file" > "$file"
+            make -j4 node 2>&1 | tee "logs/build-$variant.log"
+            mkdir "$RUNNER_TEMP/$variant-bin"
+            bin="$RUNNER_TEMP/$variant-bin/node"
+            cp out/Release/node "$bin"
+            "$bin" -e "process.stdout.write(process.binding('natives')['internal/http/outgoing'])" | cmp - "$file"
+          done
+          git diff --exit-code -- "$file"
+
+      - name: Check response order and run HTTP tests
+        run: |
+          set -euo pipefail
+          test_file=test/parallel/test-http-pipeline-informational-order.js
+          if NO_COLOR=1 "$RUNNER_TEMP/base-bin/node" "$test_file" > logs/base.log 2>&1; then
+            echo 'Expected the unmodified version to fail'
+            exit 1
+          fi
+          cat logs/base.log
+          grep -q ERR_ASSERTION logs/base.log
+          grep -Fq "+ 'HTTP/1.1 200 OK" logs/base.log
+          grep -Fq -- "- 'HTTP/1.1 100 Continue" logs/base.log
+          for variant in pr push; do
+            "$RUNNER_TEMP/$variant-bin/node" "$test_file" 2>&1 | tee "logs/$variant.log"
+          done
+          python3 tools/test.py -j4 --shell="$RUNNER_TEMP/push-bin/node" -p dots 'parallel/test-http-*' 2>&1 | tee logs/http.log
+          {
+            echo '| Version | Response order |'
+            echo '| --- | --- |'
+            echo '| unshift | Reproduced incorrect order |'
+            echo '| _writeRaw | Pass |'
+            echo '| push | Pass |'
+            echo
+            head -1 logs/http.log
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install the PR benchmark driver
+        run: |
+          npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund --no-save autocannon@8.0.0
+
+      - name: Compare normal 1 KiB responses against both baselines
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/base-bin:$RUNNER_TEMP/driver/node_modules/.bin:$PATH"
+          autocannon --version
+          for old in base pr; do
+            node benchmark/compare.js --old "$RUNNER_TEMP/$old-bin/node" --new "$RUNNER_TEMP/push-bin/node" \
+              --filter simple.js --set benchmarker=autocannon --set len=1024 --set chunks=1 \
+              --set chunkedEnc=0 --set c=50 --set duration="$DURATION" --runs "$RUNS" \
+              --no-progress --analyze --csv "logs/$old-vs-push.csv" http 2>&1 | tee "logs/$old-vs-push.log"
+            test "$(wc -l < "logs/$old-vs-push.csv")" -eq "$((4 * RUNS + 1))"
+            {
+              echo "### push relative to $old (base = unshift, pr = _writeRaw)"
+              echo '```'
+              cat "logs/$old-vs-push.log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: http-header-queue
+          path: logs/
+          retention-days: 7
