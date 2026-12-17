@@ -208,7 +208,9 @@ changes:
   * `timeout` {number} Socket timeout in milliseconds.
     This will set the timeout when the socket is created.
   * `proxyEnv` {Object|undefined} Environment variables for proxy configuration.
-    See [Built-in Proxy Support][] for details. **Default:** `undefined`
+    See [Built-in Proxy Support][] for details. **Default:** `undefined`; when
+    Node.js is configured to use the environment proxy, defaults to `process.env`
+    unless a falsy value (such as `null`) is passed to opt out.
     * `HTTP_PROXY` {string|undefined} URL for the proxy server that HTTP requests should use.
       If undefined, no proxy is used for HTTP requests.
     * `HTTPS_PROXY` {string|undefined} URL for the proxy server that HTTPS requests should use.
@@ -1757,11 +1759,19 @@ stream. If required, you can access the raw connection underlying the request
 via [`request.socket`][], which is guaranteed to be an instance of {net.Socket}
 unless the user specified another socket type.
 
-### `server.close([callback])`
+### `server.close([options][, callback])`
 
 <!-- YAML
 added: v0.1.90
 changes:
+  - version: REPLACEME
+    pr-url: https://github.com/nodejs/node/pull/66000
+    description: Connections that are still active when the method is called
+                 now close once they go idle, instead of staying open until
+                 `server.keepAliveTimeout` elapses.
+  - version: v27.0.0-alpha.0.3.0
+    pr-url: https://github.com/nodejs/node/pull/67851
+    description: Added the `options` argument with the `timeout` option.
   - version:
       - v19.0.0
     pr-url: https://github.com/nodejs/node/pull/43522
@@ -1769,12 +1779,29 @@ changes:
 
 -->
 
+* `options` {Object}
+  * `timeout` {integer} The number of milliseconds to wait for the remaining
+    connections to end before destroying them. Must be greater than `0`.
+    **Default:** no timeout.
 * `callback` {Function}
 
 Stops the server from accepting new connections and closes all connections
 connected to this server which are not sending a request or waiting for
-a response.
+a response. A connection that is still sending a request or waiting for a
+response is left alone until that request/response finishes, and is then
+closed as well. Its last response is sent with `Connection: close`, unless
+that response's headers were already written before this method was called.
+Requests on it whose handlers have already run are still answered; any
+request pipelined behind them is not processed and gets no response.
 See [`net.Server.close()`][].
+
+By default, the server waits indefinitely for the remaining connections to
+end. If `options.timeout` is set, connections that are still open when it
+elapses are destroyed with [`server.closeAllConnections()`][], which interrupts
+any request in progress. Sockets upgraded to a different protocol, such as
+WebSocket or HTTP/2, are not destroyed. Calling [`server.listen()`][] again
+before the timeout elapses cancels it. If `server.close()` is called more than
+once, the timeout that elapses first applies.
 
 ```js
 const http = require('node:http');
@@ -2102,7 +2129,7 @@ does not imply that the client has received anything yet.
 ### Event: `'sendingHeaders'`
 
 <!-- YAML
-added: REPLACEME
+added: v27.0.0-alpha.0.3.0
 -->
 
 Emitted synchronously, exactly once, immediately before the status line and
@@ -2125,9 +2152,10 @@ Because it is a single emission point, multiple independent listeners (for
 example logging, session, and content-negotiation middleware) can each register
 without coordinating with one another. Listeners run in registration order.
 
-The listener runs synchronously and must not be an `async` function: work
-deferred past an `await` runs after the headers are already sent, so only
-changes made synchronously take effect.
+Node.js calls listeners synchronously and does not wait for promises they
+return. Header and status changes must happen during the synchronous part of
+the listener: work deferred past an `await` runs after the headers are already
+sent, so only synchronous changes take effect.
 
 ```js
 const server = http.createServer((req, res) => {
@@ -3702,6 +3730,19 @@ added: v12.9.0
 
 The number of buffered bytes.
 
+### `outgoingMessage.writableNeedDrain`
+
+<!-- YAML
+added:
+  - v15.2.0
+  - v14.17.0
+-->
+
+* Type: {boolean}
+
+Is `true` if the message's buffer has been full and the message will emit
+`'drain'`.
+
 ### `outgoingMessage.writableObjectMode`
 
 <!-- YAML
@@ -4486,7 +4527,9 @@ and the `cause`, if one was provided.
 ## `http.isValidHeaderName(name)`
 
 <!-- YAML
-added: v26.11.0
+added:
+ - v26.11.0
+ - v24.23.0
 -->
 
 * `name` {any}
@@ -4523,7 +4566,9 @@ console.log(isValidHeaderName(42)); // false
 ## `http.isValidHeaderValue(value[, options])`
 
 <!-- YAML
-added: v26.11.0
+added:
+ - v26.11.0
+ - v24.23.0
 -->
 
 * `value` {any}
@@ -4826,12 +4871,22 @@ When Node.js creates the global agent, if the `NODE_USE_ENV_PROXY` environment v
 set to `1` or `--use-env-proxy` is enabled, the global agent will be constructed
 with `proxyEnv: process.env`, enabling proxy support based on the environment variables.
 
+The same fallback applies to any agent constructed without an explicit `proxyEnv`
+option, not just the global agent. To opt a specific agent out, pass a falsy
+`proxyEnv` value such as `null`:
+
+```js
+// Never uses the environment proxy, regardless of --use-env-proxy or NODE_USE_ENV_PROXY.
+const agent = new Agent({ proxyEnv: null });
+```
+
 To enable proxy support dynamically and globally, use [`http.setGlobalProxyFromEnv()`][].
 
 Custom agents can also be created with proxy support by passing a
 `proxyEnv` option when constructing the agent. The value can be `process.env`
 if they just want to inherit the configuration from the environment variables,
-or an object with specific setting overriding the environment.
+or an object with specific setting overriding the environment, or null
+to explicitly disable proxy support.
 
 The following properties of the `proxyEnv` are checked to configure proxy
 support.
@@ -5093,7 +5148,8 @@ const agent2 = new http.Agent({ proxyEnv: process.env });
 [`response.writeEarlyHints()`]: #responsewriteearlyhintshints-callback
 [`response.writeHead()`]: #responsewriteheadstatuscode-statusmessage-headers
 [`response.writeProcessing()`]: #responsewriteprocessingcallback
-[`server.close()`]: #serverclosecallback
+[`server.close()`]: #servercloseoptions-callback
+[`server.closeAllConnections()`]: #servercloseallconnections
 [`server.headersTimeout`]: #serverheaderstimeout
 [`server.keepAliveTimeoutBuffer`]: #serverkeepalivetimeoutbuffer
 [`server.keepAliveTimeout`]: #serverkeepalivetimeout

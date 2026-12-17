@@ -215,6 +215,16 @@ deallocation, this may lead to significant memory fragmentation.
 It is strongly recommended that the results of compression
 operations be cached to avoid duplication of effort.
 
+Because the asynchronous `zlib` APIs run on the internal threadpool, the
+input and output buffers are accessed by a worker thread through raw pointers
+for the duration of the operation. The underlying `ArrayBuffer` of a buffer
+passed to (or produced by) an asynchronous compress/decompress operation must
+not be detached (for example with `ArrayBuffer.prototype.transfer()`),
+transferred via a structured clone or `postMessage()`, or resized (with
+`ResizableArrayBuffer.prototype.resize()`) until the operation has completed.
+Doing so invalidates the memory the worker thread is reading or writing and
+causes the operation to fail with an error.
+
 ## Compressing HTTP requests and responses
 
 The `node:zlib` module can be used to implement support for the `gzip`, `deflate`,
@@ -1699,7 +1709,9 @@ exceeds `maxSize`, and an [`ERR_INVALID_STATE`][] error for a streaming entry
 ### `zipEntry.rawContentSync([options])`
 
 <!-- YAML
-added: v27.0.0-alpha.0.0.0
+added:
+ - v27.0.0-alpha.0.0.0
+ - v26.14.0
 -->
 
 * `options` {Object} See [`zipEntry.rawContent()`][].
@@ -1710,7 +1722,9 @@ The synchronous version of [`zipEntry.rawContent()`][].
 ### `zipEntry.rawContentIterator([options])`
 
 <!-- YAML
-added: v27.0.0-alpha.0.0.0
+added:
+ - v27.0.0-alpha.0.0.0
+ - v26.14.0
 -->
 
 * `options` {Object}
@@ -2234,7 +2248,9 @@ Only applicable to deflate algorithm.
 <!-- YAML
 added: v0.7.0
 changes:
-  - version: v26.11.0
+  - version:
+     - v26.11.0
+     - v24.23.0
     pr-url: https://github.com/nodejs/node/pull/66157
     description: Brotli streams preserve parameters and dictionary on reset.
 -->
@@ -2422,7 +2438,9 @@ crc = zlib.crc32(Buffer.from('world', 'utf16le'), crc);  // 4150509955
 ## `zlib.crc32c(data[, value])`
 
 <!-- YAML
-added: v27.0.0-alpha.0.0.0
+added:
+ - v27.0.0-alpha.0.0.0
+ - v26.14.0
 -->
 
 * `data` {string|Buffer|TypedArray|DataView} When `data` is a string,

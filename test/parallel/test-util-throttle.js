@@ -2,15 +2,15 @@
 'use strict';
 
 const common = require('../common');
+const { getAbortAlgorithmCount } = require('internal/abort_controller');
 const assert = require('node:assert');
 const { createHook } = require('node:async_hooks');
-const { getEventListeners } = require('node:events');
 const { setImmediate } = require('node:timers/promises');
 const { throttle } = require('node:util');
 const { TIMEOUT_MAX } = require('internal/timers');
 
 function abortListenerCount(signal) {
-  return getEventListeners(signal, 'abort').length;
+  return getAbortAlgorithmCount(signal);
 }
 
 process.on('unhandledRejection', common.mustNotCall());
@@ -260,20 +260,6 @@ throttle(() => {}, 1, 1, {
       throttled(3),
       (error) => error.code === 'ABORT_ERR' && error.cause === reason,
     );
-  }
-
-  {
-    const { signal } = new AbortController();
-    const throttled = throttle(common.mustCall((value) => value, 2), 1, 10, {
-      signal,
-    });
-    assert.strictEqual(abortListenerCount(signal), 0);
-    const first = throttled(1);
-    assert.strictEqual(abortListenerCount(signal), 0);
-    const second = throttled(2);
-    assert.strictEqual(abortListenerCount(signal), 1);
-    assert.deepStrictEqual(await Promise.all([first, second]), [1, 2]);
-    assert.strictEqual(abortListenerCount(signal), 0);
   }
 
   {

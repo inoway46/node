@@ -11,7 +11,7 @@
  */
 
 #define PLATFORM "platform: aix64-gcc-as"
-#define DATE "built on: Fri Oct 23 23:49:24 2026 UTC"
+#define DATE "built on: Wed Dec  9 21:11:41 2026 UTC"
 
 /*
  * Generate compiler_flags as an array of individual characters. This is a

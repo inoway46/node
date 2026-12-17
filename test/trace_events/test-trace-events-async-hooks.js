@@ -1,5 +1,10 @@
 'use strict';
 const common = require('../common');
+
+if (common.isInsideDirWithUnusualChars) {
+  common.skip('Test is broken in directories with unusual characters');
+}
+
 const assert = require('assert');
 const cp = require('child_process');
 const fs = require('fs');
@@ -15,7 +20,8 @@ const {
 checkTraceProcessor();
 
 const CODE =
-  'setTimeout(() => { for (let i = 0; i < 100000; i++) { "test" + i } }, 1)';
+  'setTimeout(() => { for (let i = 0; i < 100000; i++) { "test" + i } }, 1);' +
+  'Promise.resolve().then(() => {});';
 
 const tmpdir = require('../common/tmpdir');
 tmpdir.refresh();
@@ -57,6 +63,18 @@ proc.once('exit', common.mustCall(() => {
     if (trace.cat !== traceCategory('node.async_hooks'))
       return false;
     if (trace.name !== 'Timeout')
+      return false;
+    return true;
+  }));
+
+  // Promises are not AsyncWrap resources, their trace events are generated
+  // from JavaScript as well.
+  assert(traces.some((trace) => {
+    if (trace.pid !== proc.pid)
+      return false;
+    if (trace.cat !== traceCategory('node.async_hooks'))
+      return false;
+    if (trace.name !== 'PROMISE')
       return false;
     return true;
   }));

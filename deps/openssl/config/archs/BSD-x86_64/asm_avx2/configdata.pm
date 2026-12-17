@@ -170,7 +170,7 @@ our %config = (
         "NDEBUG"
     ],
     "ex_libs" => [],
-    "full_version" => "4.1.0",
+    "full_version" => "4.1.1",
     "includes" => [],
     "lflags" => [],
     "lib_defines" => [
@@ -197,7 +197,6 @@ our %config = (
         "CT-VALIDATION",
         "DEMOS",
         "EC_EXPLICIT_CURVES",
-        "EC_NISTP_64_GCC_128",
         "EGD",
         "EXTERNAL-TESTS",
         "FIPS-JITTER",
@@ -239,7 +238,6 @@ our %config = (
         "OPENSSL_NO_DEMOS",
         "OPENSSL_NO_DYNAMIC_ENGINE",
         "OPENSSL_NO_EC_EXPLICIT_CURVES",
-        "OPENSSL_NO_EC_NISTP_64_GCC_128",
         "OPENSSL_NO_EGD",
         "OPENSSL_NO_ENGINE",
         "OPENSSL_NO_EXTERNAL_TESTS",
@@ -277,8 +275,8 @@ our %config = (
     ],
     "openssl_sys_defines" => [],
     "openssldir" => "",
-    "options" => "enable-ssl-trace enable-fips enable-zlib --with-zlib-include=../../zlib enable-brotli --with-brotli-include=../../brotli/c/include enable-zstd --with-zstd-include=../../zstd/lib no-allocfail-tests no-asan no-atexit no-brotli-dynamic no-buildtest-c++ no-crypto-mdebug no-ct-validation no-demos no-dynamic-engine no-ec_explicit_curves no-ec_nistp_64_gcc_128 no-egd no-engine no-external-tests no-fips-jitter no-fuzz-afl no-fuzz-libfuzzer no-h3demo no-hqinterop no-jitter no-ktls no-lms no-md2 no-msan no-pie no-rc5 no-sctp no-shared no-sslkeylog no-static-engine no-static-vcruntime no-tests no-tfo no-tls-deprecated-ec no-trace no-ubsan no-unit-test no-unit-tests no-uplink no-weak-ssl-ciphers no-winstore no-zlib-dynamic no-zstd-dynamic",
-    "patch" => "0",
+    "options" => "enable-ssl-trace enable-fips enable-zlib --with-zlib-include=../../zlib enable-brotli --with-brotli-include=../../brotli/c/include enable-zstd --with-zstd-include=../../zstd/lib enable-ec_nistp_64_gcc_128 no-allocfail-tests no-asan no-atexit no-brotli-dynamic no-buildtest-c++ no-crypto-mdebug no-ct-validation no-demos no-dynamic-engine no-ec_explicit_curves no-egd no-engine no-external-tests no-fips-jitter no-fuzz-afl no-fuzz-libfuzzer no-h3demo no-hqinterop no-jitter no-ktls no-lms no-md2 no-msan no-pie no-rc5 no-sctp no-shared no-sslkeylog no-static-engine no-static-vcruntime no-tests no-tfo no-tls-deprecated-ec no-trace no-ubsan no-unit-test no-unit-tests no-uplink no-weak-ssl-ciphers no-winstore no-zlib-dynamic no-zstd-dynamic",
+    "patch" => "1",
     "perl_archname" => "x86_64-linux-gnu-thread-multi",
     "perl_cmd" => "/usr/bin/perl",
     "perl_version" => "5.34.0",
@@ -294,6 +292,7 @@ our %config = (
         "--with-brotli-include=../../brotli/c/include",
         "enable-zstd",
         "--with-zstd-include=../../zstd/lib",
+        "enable-ec_nistp_64_gcc_128",
         "BSD-x86_64"
     ],
     "perlenv" => {
@@ -337,11 +336,11 @@ our %config = (
     "prerelease" => "",
     "processor" => "",
     "rc4_int" => "unsigned int",
-    "release_date" => "23 Oct 2026",
+    "release_date" => "1 Dec 2026",
     "shlib_version" => "4",
     "sourcedir" => ".",
     "target" => "BSD-x86_64",
-    "version" => "4.1.0"
+    "version" => "4.1.1"
 );
 our %target = (
     "AR" => "ar",
@@ -577,7 +576,6 @@ our %disabled = (
     "demos" => "default",
     "dynamic-engine" => "cascade",
     "ec_explicit_curves" => "default",
-    "ec_nistp_64_gcc_128" => "default",
     "egd" => "default",
     "engine" => "default",
     "external-tests" => "default",
@@ -980,10 +978,15 @@ our %unified_info = (
         "providers/libdefault.a" => [
             "AES_ASM",
             "BSAES_ASM",
+            "CMLL_ASM",
             "ECP_NISTZ256_ASM",
+            "GHASH_ASM",
             "KECCAK1600_ASM",
+            "MD5_ASM",
             "OPENSSL_CPUID_OBJ",
             "OPENSSL_IA32_SSE2",
+            "OPENSSL_SM3_ASM",
+            "POLY1305_ASM",
             "SHA1_ASM",
             "SHA256_ASM",
             "SHA512_ASM",
@@ -1006,7 +1009,6 @@ our %unified_info = (
             "SHA1_ASM",
             "SHA256_ASM",
             "SHA512_ASM",
-            "SM4_ASM",
             "VPAES_ASM",
             "X25519_ASM"
         ],
@@ -8996,6 +8998,11 @@ our %unified_info = (
                 "crypto/ec/libcrypto-lib-eck_prn.o",
                 "crypto/ec/libcrypto-lib-ecp_mont.o",
                 "crypto/ec/libcrypto-lib-ecp_nist.o",
+                "crypto/ec/libcrypto-lib-ecp_nistp224.o",
+                "crypto/ec/libcrypto-lib-ecp_nistp256.o",
+                "crypto/ec/libcrypto-lib-ecp_nistp384.o",
+                "crypto/ec/libcrypto-lib-ecp_nistp521.o",
+                "crypto/ec/libcrypto-lib-ecp_nistputil.o",
                 "crypto/ec/libcrypto-lib-ecp_nistz256-x86_64.o",
                 "crypto/ec/libcrypto-lib-ecp_nistz256.o",
                 "crypto/ec/libcrypto-lib-ecp_oct.o",
@@ -9024,6 +9031,11 @@ our %unified_info = (
                 "crypto/ec/libfips-lib-ecdsa_vrf.o",
                 "crypto/ec/libfips-lib-ecp_mont.o",
                 "crypto/ec/libfips-lib-ecp_nist.o",
+                "crypto/ec/libfips-lib-ecp_nistp224.o",
+                "crypto/ec/libfips-lib-ecp_nistp256.o",
+                "crypto/ec/libfips-lib-ecp_nistp384.o",
+                "crypto/ec/libfips-lib-ecp_nistp521.o",
+                "crypto/ec/libfips-lib-ecp_nistputil.o",
                 "crypto/ec/libfips-lib-ecp_nistz256-x86_64.o",
                 "crypto/ec/libfips-lib-ecp_nistz256.o",
                 "crypto/ec/libfips-lib-ecp_oct.o",
@@ -10809,7 +10821,7 @@ our %unified_info = (
             "installed\"",
             "PREFIX=.",
             "BINDIR=apps",
-            "APPLINKDIR=ms",
+            "\"APPLINKDIR=\$(SRCDIR)/ms\"",
             "LIBDIR=",
             "INCLUDEDIR=include",
             "\"INCLUDEDIR=\$(SRCDIR)/include\"",
@@ -20020,6 +20032,12 @@ our %unified_info = (
         "crypto/des/dest4-sparcv9.o" => [
             "crypto"
         ],
+        "crypto/ec/ecp_nistp384.o" => [
+            "crypto"
+        ],
+        "crypto/ec/ecp_nistp521.o" => [
+            "crypto"
+        ],
         "crypto/ec/ecp_nistz256-armv4.o" => [
             "crypto"
         ],
@@ -20047,10 +20065,22 @@ our %unified_info = (
         "crypto/ec/ecx_s390x.o" => [
             "crypto"
         ],
+        "crypto/ec/libcrypto-lib-ecp_nistp384.o" => [
+            "crypto"
+        ],
+        "crypto/ec/libcrypto-lib-ecp_nistp521.o" => [
+            "crypto"
+        ],
         "crypto/ec/libcrypto-lib-ecx_key.o" => [
             "crypto"
         ],
         "crypto/ec/libcrypto-lib-ecx_meth.o" => [
+            "crypto"
+        ],
+        "crypto/ec/libfips-lib-ecp_nistp384.o" => [
+            "crypto"
+        ],
+        "crypto/ec/libfips-lib-ecp_nistp521.o" => [
             "crypto"
         ],
         "crypto/ec/libfips-lib-ecx_key.o" => [
@@ -23707,6 +23737,21 @@ our %unified_info = (
         "crypto/ec/libcrypto-lib-ecp_nist.o" => [
             "crypto/ec/ecp_nist.c"
         ],
+        "crypto/ec/libcrypto-lib-ecp_nistp224.o" => [
+            "crypto/ec/ecp_nistp224.c"
+        ],
+        "crypto/ec/libcrypto-lib-ecp_nistp256.o" => [
+            "crypto/ec/ecp_nistp256.c"
+        ],
+        "crypto/ec/libcrypto-lib-ecp_nistp384.o" => [
+            "crypto/ec/ecp_nistp384.c"
+        ],
+        "crypto/ec/libcrypto-lib-ecp_nistp521.o" => [
+            "crypto/ec/ecp_nistp521.c"
+        ],
+        "crypto/ec/libcrypto-lib-ecp_nistputil.o" => [
+            "crypto/ec/ecp_nistputil.c"
+        ],
         "crypto/ec/libcrypto-lib-ecp_nistz256-x86_64.o" => [
             "crypto/ec/ecp_nistz256-x86_64.s"
         ],
@@ -23790,6 +23835,21 @@ our %unified_info = (
         ],
         "crypto/ec/libfips-lib-ecp_nist.o" => [
             "crypto/ec/ecp_nist.c"
+        ],
+        "crypto/ec/libfips-lib-ecp_nistp224.o" => [
+            "crypto/ec/ecp_nistp224.c"
+        ],
+        "crypto/ec/libfips-lib-ecp_nistp256.o" => [
+            "crypto/ec/ecp_nistp256.c"
+        ],
+        "crypto/ec/libfips-lib-ecp_nistp384.o" => [
+            "crypto/ec/ecp_nistp384.c"
+        ],
+        "crypto/ec/libfips-lib-ecp_nistp521.o" => [
+            "crypto/ec/ecp_nistp521.c"
+        ],
+        "crypto/ec/libfips-lib-ecp_nistputil.o" => [
+            "crypto/ec/ecp_nistputil.c"
         ],
         "crypto/ec/libfips-lib-ecp_nistz256-x86_64.o" => [
             "crypto/ec/ecp_nistz256-x86_64.s"
@@ -26031,6 +26091,11 @@ our %unified_info = (
             "crypto/ec/libcrypto-lib-eck_prn.o",
             "crypto/ec/libcrypto-lib-ecp_mont.o",
             "crypto/ec/libcrypto-lib-ecp_nist.o",
+            "crypto/ec/libcrypto-lib-ecp_nistp224.o",
+            "crypto/ec/libcrypto-lib-ecp_nistp256.o",
+            "crypto/ec/libcrypto-lib-ecp_nistp384.o",
+            "crypto/ec/libcrypto-lib-ecp_nistp521.o",
+            "crypto/ec/libcrypto-lib-ecp_nistputil.o",
             "crypto/ec/libcrypto-lib-ecp_nistz256-x86_64.o",
             "crypto/ec/libcrypto-lib-ecp_nistz256.o",
             "crypto/ec/libcrypto-lib-ecp_oct.o",
@@ -27932,6 +27997,11 @@ our %unified_info = (
             "crypto/ec/libfips-lib-ecdsa_vrf.o",
             "crypto/ec/libfips-lib-ecp_mont.o",
             "crypto/ec/libfips-lib-ecp_nist.o",
+            "crypto/ec/libfips-lib-ecp_nistp224.o",
+            "crypto/ec/libfips-lib-ecp_nistp256.o",
+            "crypto/ec/libfips-lib-ecp_nistp384.o",
+            "crypto/ec/libfips-lib-ecp_nistp521.o",
+            "crypto/ec/libfips-lib-ecp_nistputil.o",
             "crypto/ec/libfips-lib-ecp_nistz256-x86_64.o",
             "crypto/ec/libfips-lib-ecp_nistz256.o",
             "crypto/ec/libfips-lib-ecp_oct.o",
@@ -28618,9 +28688,6 @@ my %disabled_info = (
     "ec_explicit_curves" => {
         "macro" => "OPENSSL_NO_EC_EXPLICIT_CURVES"
     },
-    "ec_nistp_64_gcc_128" => {
-        "macro" => "OPENSSL_NO_EC_NISTP_64_GCC_128"
-    },
     "egd" => {
         "macro" => "OPENSSL_NO_EGD"
     },
@@ -28809,7 +28876,7 @@ _____
           my ($configuration_file, $configuration_file_in) = @_;
 
           open CONFIGURATION, ">${configuration_file}.new"
-              or die "Trying to create ${configuration_file_in}.new: $!";
+              or die "Trying to create ${configuration_file}.new: $!";
           $tmpl = OpenSSL::Template->new(TYPE => 'FILE',
                                         SOURCE => $configuration_file_in);
           $tmpl->fill_in(FILENAME => $_,
@@ -28865,15 +28932,21 @@ _____
             catfile($config{sourcedir}, 'include', 'openssl', 'configuration.h.in');
 
         my $apps_configuration_h =
-            catfile('apps', 'include', 'configuration.h');
+            catfile('apps', 'include', 'app_conf.h');
         my $apps_configuration_h_in =
-            catfile($config{sourcedir}, 'apps', 'include', 'configuration.h.in');
+            catfile($config{sourcedir}, 'apps', 'include', 'app_conf.h.in');
 
         $create_configuration->($configuration_h, $configuration_h_in);
         $update_configuration->($configuration_h, $configuration_h_in);
 
-        $create_configuration->($apps_configuration_h, $apps_configuration_h_in);
-        $update_configuration->($apps_configuration_h, $apps_configuration_h_in);
+        # With no-apps, the apps directory is skipped when the build tree
+        # is populated, so out of source there is no directory to write
+        # this file in.  It isn't needed either, as nothing gets built
+        # in apps/ in that case.
+        unless ($disabled{apps}) {
+            $create_configuration->($apps_configuration_h, $apps_configuration_h_in);
+            $update_configuration->($apps_configuration_h, $apps_configuration_h_in);
+        }
 
         exit(0);
     }

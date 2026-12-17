@@ -540,8 +540,7 @@ shared_optgroup.add_argument('--shared-perfetto',
     action='store_true',
     dest='shared_perfetto',
     default=None,
-    help='link to a shared perfetto SDK instead of the one in deps/perfetto '
-         '(requires --with-perfetto)')
+    help='link to a shared perfetto SDK instead of the one in deps/perfetto')
 
 shared_optgroup.add_argument('--shared-perfetto-includes',
     action='store',
@@ -599,6 +598,13 @@ shared_optgroup.add_argument('--shared-zlib-libpath',
     action='store',
     dest='shared_zlib_libpath',
     help='a directory to search for the shared zlib DLL')
+
+shared_optgroup.add_argument('--shared-v8-zlib',
+    action=argparse.BooleanOptionalAction,
+    dest='shared_v8_zlib',
+    default=None,
+    help='in addition to Node.js internals, link V8 to the shared zlib, '
+         'requires --shared-zlib, by default it follows --shared-zlib')
 
 shared_optgroup.add_argument('--shared-simdjson',
     action='store_true',
@@ -1097,6 +1103,12 @@ parser.add_argument('--without-ffi',
     default=None,
     help='build without FFI (Foreign Function Interface) support')
 
+parser.add_argument('--without-yaml',
+    action='store_true',
+    dest='without_yaml',
+    default=None,
+    help='build without YAML support (disables node:formats/yaml)')
+
 parser.add_argument('--experimental-quic',
     action='store_true',
     dest='experimental_quic',
@@ -1147,11 +1159,11 @@ parser.add_argument('--without-inspector',
     default=None,
     help='disable the V8 inspector protocol')
 
-parser.add_argument('--with-perfetto',
+parser.add_argument('--without-perfetto',
     action='store_true',
-    dest='with_perfetto',
+    dest='without_perfetto',
     default=None,
-    help='enable perfetto support')
+    help='disable perfetto support')
 
 parser.add_argument('--shared',
     action='store_true',
@@ -1953,6 +1965,7 @@ def configure_node(o):
   o['variables']['node_install_corepack'] = b(options.with_corepack)
   o['variables']['control_flow_guard'] = b(options.enable_cfg)
   o['variables']['node_use_amaro'] = b(not options.without_amaro)
+  o['variables']['node_use_yaml'] = b(not options.without_yaml)
   o['variables']['debug_node'] = b(options.debug_node)
   o['variables']['debug_symbols'] = b(options.debug_symbols)
   if options.debug_symbols:
@@ -2301,6 +2314,13 @@ def configure_library(lib, output, pkgname=None, libraries_key='libraries', with
       libraries += [f'-l{l}' for l in pkg] if isinstance(pkg, list) else f'-l${pkg}'
 
 
+def configure_v8_zlib(o):
+  if options.shared_v8_zlib is None:
+    options.shared_v8_zlib = bool(options.shared_zlib)
+  elif options.shared_v8_zlib and not options.shared_zlib:
+    error('--shared-v8-zlib requires --shared-zlib')
+  o['variables']['node_shared_v8_zlib'] = b(options.shared_v8_zlib)
+
 def configure_v8(o, configs):
   set_configuration_variable(configs, 'v8_enable_v8_checks', release=0, debug=1)
 
@@ -2337,7 +2357,7 @@ def configure_v8(o, configs):
   o['variables']['v8_enable_extensible_ro_snapshot'] = 0
   o['variables']['v8_enable_temporal_support'] = 0 if options.v8_disable_temporal_support else 1
   o['variables']['v8_trace_maps'] = 1 if options.trace_maps else 0
-  o['variables']['v8_use_perfetto'] = 1 if options.with_perfetto else 0
+  o['variables']['v8_use_perfetto'] = 0 if options.without_perfetto or not perfetto_supported() else 1
   o['variables']['node_use_v8_platform'] = b(not options.without_v8_platform)
   o['variables']['node_use_bundled_v8'] = b(not options.without_bundled_v8)
   o['variables']['force_dynamic_crt'] = 1 if options.shared else 0
@@ -2467,11 +2487,24 @@ def configure_lief(o):
 
   configure_library('lief', o, pkgname='LIEF')
 
+def perfetto_supported():
+  if flavor in ('aix', 'cloudabi', 'openbsd', 'os400', 'solaris'):
+    return False
+  if flavor == 'mac' and (options.dest_cpu or host_arch_cc()) in ('x86', 'x64'):
+    return False
+
+  return (options.dest_cpu or host_arch_cc()) != "s390x"
+
 def configure_perfetto(o):
-  if not options.with_perfetto:
+  if options.without_perfetto:
     if options.shared_perfetto:
-      error('--shared-perfetto requires --with-perfetto')
+      error('--without-perfetto is incompatible with --shared-perfetto')
     o['variables']['node_shared_perfetto'] = b(False)
+    return
+  if options.without_perfetto is None and not perfetto_supported():
+    warn(f'Perfetto is disabled for {flavor}: the bundled perfetto integration '
+           'is not available on this platform. Pass --without-perfetto to '
+           'silence this warning.')
     return
 
   configure_library('perfetto', o)
@@ -2990,6 +3023,7 @@ configure_node_lib_files(output)
 configure_node_cctest_sources(output)
 configure_napi(output)
 configure_library('zlib', output, with_separate_include_var=True)
+configure_v8_zlib(output)
 configure_library('http_parser', output, pkgname='libllhttp')
 configure_library('libuv', output, with_separate_include_var=True)
 configure_library('abseil', output, pkgname=[
@@ -3149,6 +3183,7 @@ Path('config.status').chmod(0o775)
 config = {
   'BUILDTYPE': 'Debug' if options.debug else 'Release',
   'NODE_TARGET_TYPE': variables['node_target_type'],
+  'V8_USE_PERFETTO': str(variables['v8_use_perfetto']),
 }
 
 # Not needed for trivial case. Useless when it's a win32 path.

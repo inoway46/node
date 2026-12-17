@@ -35,18 +35,18 @@ clientSession.destroy();
 assert.strictEqual(clientSession.destroyed, true);
 
 // Properties should return null/undefined gracefully.
-assert.strictEqual(clientSession.endpoint, null);
-assert.strictEqual(clientSession.path, undefined);
-assert.strictEqual(clientSession.certificate, undefined);
-assert.strictEqual(clientSession.peerCertificate, undefined);
-assert.strictEqual(clientSession.ephemeralKeyInfo, undefined);
+assert.strictEqual(clientSession.connection.endpoint, null);
+assert.strictEqual(clientSession.connection.path, undefined);
+assert.strictEqual(clientSession.connection.certificate, undefined);
+assert.strictEqual(clientSession.connection.peerCertificate, undefined);
+assert.strictEqual(clientSession.connection.ephemeralKeyInfo, undefined);
 
 // destroy() again is idempotent.
 clientSession.destroy();
 
 // sendDatagram on destroyed session throws ERR_INVALID_STATE.
-await assert.rejects(
-  clientSession.sendDatagram(new Uint8Array([1])),
+assert.throws(
+  () => clientSession.sendDatagram(new Uint8Array([1])),
   { code: 'ERR_INVALID_STATE' },
 );
 

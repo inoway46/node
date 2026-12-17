@@ -20,7 +20,7 @@ that discourage, exhaust, or otherwise negatively affect other participants.
 * [Support](#support)
 * [Release types](#release-types)
   * [Download](#download)
-    * [Current and LTS releases](#current-and-lts-releases)
+    * [LTS, Current and Alpha releases](#lts-current-and-alpha-releases)
     * [Nightly releases](#nightly-releases)
     * [API documentation](#api-documentation)
   * [Verifying binaries](#verifying-binaries)
@@ -79,15 +79,23 @@ For more information, see the
 Binaries, installers, and source tarballs are available at
 <https://nodejs.org/en/download/>.
 
-#### Current and LTS releases
+#### LTS, Current and Alpha releases
 
 <https://nodejs.org/download/release/>
 
+The latest-_codename_ directory is an alias for the latest LTS release.
+For example, the
+[latest-lithium](https://nodejs.org/download/release/latest-lithium/)
+directory contains the latest Lithium (Node.js 26) release.
+
 The [latest](https://nodejs.org/download/release/latest/) directory is an
-alias for the latest Current release. The latest-_codename_ directory is an
-alias for the latest release from an LTS line. For example, the
-[latest-hydrogen](https://nodejs.org/download/release/latest-hydrogen/)
-directory contains the latest Hydrogen (Node.js 18) release.
+alias for the latest release, not including Alpha releases. The latest release
+is also an LTS release during an active Alpha phase, otherwise it is the Current
+release.
+
+The latest-_vn.x_ directories are aliases for the corresponding latest
+release of each `vn.x` release line. During an active Alpha phase,
+the alias is equivalent to the latest Alpha release.
 
 #### Nightly releases
 
@@ -343,8 +351,6 @@ For information about the governance of the Node.js project, see
   **Ethan Arrowood** <<ethan@arrowood.dev>> (he/him)
 * [Flarna](https://github.com/Flarna) -
   **Gerhard Stöbich** <<deb2001-github@yahoo.de>> (he/they)
-* [gabrielschulhof](https://github.com/gabrielschulhof) -
-  **Gabriel Schulhof** <<gabrielschulhof@gmail.com>>
 * [geeksilva97](https://github.com/geeksilva97) -
   **Edy Silva** <<edigleyssonsilva@gmail.com>> (he/him)
 * [gengjiawen](https://github.com/gengjiawen) -
@@ -367,6 +373,8 @@ For information about the governance of the Node.js project, see
   **Jan Martin** <<jan.krems@gmail.com>> (he/him)
 * [IlyasShabi](https://github.com/IlyasShabi) -
   **Ilyas Shabi** <<ilyasshabi94@gmail.com>> (he/him)
+* [inoway46](https://github.com/inoway46) -
+  **Yuya Inoue** <<inoueyuya416@gmail.com>> (he/him)
 * [islandryu](https://github.com/islandryu) -
   **Ryuhei Shima** <<shimaryuhei@gmail.com>> (he/him)
 * [jakecastelli](https://github.com/jakecastelli) -
@@ -549,6 +557,8 @@ For information about the governance of the Node.js project, see
   **Daniel Wang** <<wangyang0123@gmail.com>>
 * [Fishrock123](https://github.com/Fishrock123) -
   **Jeremiah Senkpiel** <<fishrock123@rocketmail.com>> (he/they)
+* [gabrielschulhof](https://github.com/gabrielschulhof) -
+  **Gabriel Schulhof** <<gabrielschulhof@gmail.com>>
 * [gdams](https://github.com/gdams) -
   **George Adams** <<gadams@microsoft.com>> (he/him)
 * [geek](https://github.com/geek) -
@@ -802,7 +812,7 @@ Primary GPG keys for Node.js Releasers (some Releasers sign with subkeys):
 * **Juan José Arboleda** <<soyjuanarbol@gmail.com>>
   `DD792F5973C6DE52C432CBDAC77ABFA00DDBF2B7`
 * **Marco Ippolito** <<marcoippolito54@gmail.com>>
-  `CC68F5A3106FF448322E48ED27F5E38D5B0A215F`
+  `F97B429D4DB00B9643F6A4C645D265CD0412B8B5`
 * **Rafael Gonzaga** <<rafael.nunu@hotmail.com>>
   `890C08DB8579162FEE0DF9DB8BEAB4DFCF555EF4`
 * **Richard Lau** <<richard.lau@ibm.com>>
@@ -823,7 +833,7 @@ that server.
 ```bash
 gpg --keyserver hkps://keys.openpgp.org --recv-keys 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356 # Antoine du Hamel
 gpg --keyserver hkps://keys.openpgp.org --recv-keys DD792F5973C6DE52C432CBDAC77ABFA00DDBF2B7 # Juan José Arboleda
-gpg --keyserver hkps://keys.openpgp.org --recv-keys CC68F5A3106FF448322E48ED27F5E38D5B0A215F # Marco Ippolito
+gpg --keyserver hkps://keys.openpgp.org --recv-keys F97B429D4DB00B9643F6A4C645D265CD0412B8B5 # Marco Ippolito
 gpg --keyserver hkps://keys.openpgp.org --recv-keys 890C08DB8579162FEE0DF9DB8BEAB4DFCF555EF4 # Rafael Gonzaga
 gpg --keyserver hkps://keys.openpgp.org --recv-keys C82FA3AE1CBEDC6BE46B9360C43CEC45C17AB93C # Richard Lau
 gpg --keyserver hkps://keys.openpgp.org --recv-keys 108F52B48DB57BB0CC439B2997B01419BD92F80A # Ruy Adorno
@@ -867,6 +877,8 @@ verify a downloaded file.
   `61FC681DFB92A079F1685E77973F295594EC4689`
 * **Julien Gilli** <<jgilli@fastmail.fm>>
   `114F43EE0176B71C7BC219DD50A3051F888C628D`
+* **Marco Ippolito** <<marcoippolito54@gmail.com>>
+  `CC68F5A3106FF448322E48ED27F5E38D5B0A215F`
 * **Michaël Zasso** <<targos@protonmail.com>>
   `8FCCA13FEF1D0C2E91008E09770F7A9A5AE15600`
 * **Myles Borins** <<myles.borins@gmail.com>>
@@ -906,9 +918,13 @@ releases on a rotation basis as outlined in the
 * [NodeSource](https://nodesource.com/)
   * [RafaelGSS](https://github.com/RafaelGSS) - OpenJS Slack handle: `RafaelGSS`
     **Rafael Gonzaga** <<rafael.nunu@hotmail.com>> (he/him)
+  * [UlisesGascon](https://github.com/UlisesGascon) - OpenJS Slack handle: `UlisesGascon`
+    **Ulises Gascón** <<ulisesgascongonzalez@gmail.com>> (he/him)
 * [Platformatic](https://platformatic.dev/)
   * [mcollina](https://github.com/mcollina) - OpenJS Slack handle: `mcollina`
     **Matteo Collina** <<matteo.collina@gmail.com>> (he/him)
+  * [aduh95](https://github.com/aduh95) - OpenJS Slack handle: `aduh95`
+    **Antoine du Hamel** <<duhamelantoine1995@gmail.com>> (he/him)
 * [Red Hat](https://redhat.com) / [IBM](https://ibm.com)
   * [BethGriggs](https://github.com/BethGriggs) -
     **Beth Griggs** <<bethanyngriggs@gmail.com>> (she/her)

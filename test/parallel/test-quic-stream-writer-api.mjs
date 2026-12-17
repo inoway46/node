@@ -95,12 +95,12 @@ await clientSession.opened;
   const w = stream.writer;
   await w.write(42, null);
   await w.writev(new Set([true, { toString: () => 'object' }]));
-  assert.throws(
-    () => w.write(Symbol('invalid')),
+  await assert.rejects(
+    w.write(Symbol('invalid')),
     { code: 'ERR_INVALID_ARG_TYPE' },
   );
-  assert.throws(
-    () => w.write('invalid options', 1),
+  await assert.rejects(
+    w.write('invalid options', 1),
     { code: 'ERR_INVALID_ARG_TYPE' },
   );
   assert.strictEqual(w.endSync(), 12);
@@ -109,7 +109,7 @@ await clientSession.opened;
                        { code: 'ERR_INVALID_STATE', name: 'TypeError' });
   await assert.rejects(w.writev(['closed']),
                        { code: 'ERR_INVALID_STATE', name: 'TypeError' });
-  for await (const _ of stream) { /* drain */ } // eslint-disable-line no-unused-vars
+  for await (const _ of stream) { /* drain */ }
   await stream.closed;
 }
 

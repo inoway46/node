@@ -610,6 +610,16 @@ DEP_CATALOG = [
       root / 'deps/libffi/doc/version.texi'),
   },
   {
+    'name': 'igname',
+    'description': 'YAML 1.2 parser and emitter',
+    'purl_base': 'pkg:github/jasnell/igname',
+    'scope': 'optional',
+    'use_flag': 'node_use_yaml',
+    'version_fn': lambda root: version_from_c_macros(
+      root / 'deps/igname/include/igname/igname.hpp',
+      'IGNAME_VERSION_MAJOR', 'IGNAME_VERSION_MINOR', 'IGNAME_VERSION_PATCH'),
+  },
+  {
     'name': 'merve',
     'description': 'String interning library',
     'purl_base': 'pkg:github/anonrig/merve',
@@ -678,6 +688,13 @@ DEP_CATALOG = [
       root / 'deps/acorn/acorn/package.json'),
   },
   {
+    'name': 'logger',
+    'description': 'Structured logging facade for Node.js',
+    'purl_base': 'pkg:github/nodejs/logger',
+    'version_fn': lambda root: version_from_package_json(
+      root / 'deps/logger/package.json'),
+  },
+  {
     'name': 'amaro',
     'description': 'TypeScript type stripper for Node.js',
     'purl_base': 'pkg:npm/amaro',
@@ -718,8 +735,8 @@ DEP_CATALOG = [
     'description': 'Google C++ testing and mocking framework, used by cctest',
     'purl_base': 'pkg:github/google/googletest',
     'scope': 'excluded',
-    # The vendored copy carries no version file.
-    'version_fn': lambda root: UNKNOWN,
+    'version_fn': lambda root: version_from_plain_file(
+      root / 'deps/googletest/VERSION.txt'),
   },
   {
     'name': 'postject',

@@ -9,7 +9,7 @@
 // were bugs then. They are tested against the binding directly, because the
 // binding is what has to stay correct if the option ever moves back.
 
-import { hasCrypto, skip } from '../common/index.mjs';
+import { hasCrypto, mustCall, skip } from '../common/index.mjs';
 import * as fixtures from '../common/fixtures.mjs';
 import assert from 'node:assert';
 
@@ -28,8 +28,11 @@ const key = (name) => fixtures.readKey(name).toString();
 const cert = key('agent1-cert.pem');
 const privateKey = key('agent1-key.pem');
 
-const serverContext = () =>
-  createSecureContext({ cert, key: privateKey, isServer: true });
+const serverContext = (versions) =>
+  createSecureContext({ cert, key: privateKey, isServer: true, ...versions });
+
+const V12 = { minVersion: 'DTLSv1.2', maxVersion: 'DTLSv1.2' };
+const V13 = { minVersion: 'DTLSv1.3', maxVersion: 'DTLSv1.3' };
 
 // The binding holds SNI contexts weakly, so a context naming itself does not
 // keep itself alive.
@@ -77,9 +80,9 @@ const serverContext = () =>
 // Only ever assigning it meant a context given a map after a callback kept
 // the callback, which for SNI is a fail-open: a map with no '*' entry means
 // only the names in it are served, and a leftover callback answers the rest.
-{
-  const context = serverContext();
-  const identity = serverContext();
+for (const versions of [V12, V13]) {
+  const context = serverContext(versions);
+  const identity = serverContext(versions);
 
   let calls = 0;
   context[kHandle].setSNIContexts([], () => { calls++; return identity; });
@@ -87,23 +90,39 @@ const serverContext = () =>
                                   undefined);
 
   const { connect, listen } = await import('node:dtls');
-  const server = listen(() => {}, {
+  // Under DTLS 1.2 the unmatched name's session is announced, the first of
+  // two, and then fails. A DTLS 1.3 server refuses the name on the first
+  // ClientHello, before the cookie exchange, so only the matched one is.
+  const refusedOnServer = Promise.withResolvers();
+  let sessions = 0;
+  const server = listen(mustCall((session) => {
+    if (versions === V13 || ++sessions > 1) return;
+    session.onerror = mustCall((err) => {
+      assert.match(err.message, /callback failed/);
+      refusedOnServer.resolve();
+    });
+  }, versions === V12 ? 2 : 1), {
     secureContext: context, host: '127.0.0.1', port: 0,
   });
+  if (versions === V13) refusedOnServer.resolve();
 
   const unmatched = connect('127.0.0.1', server.address.port, {
     servername: 'unknown.example',
     rejectUnauthorized: false,
+    ...versions,
   });
   await assert.rejects(unmatched.opened, { name: 'Error' });
+  await assert.rejects(unmatched.closed, { name: 'Error' });
   assert.strictEqual(calls, 0);
 
   const matched = connect('127.0.0.1', server.address.port, {
     servername: 'known.example',
     rejectUnauthorized: false,
+    ...versions,
   });
   await matched.opened;
   await matched.close();
 
+  await refusedOnServer.promise;
   await server.close();
 }

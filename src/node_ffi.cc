@@ -936,7 +936,7 @@ void DynamicLibrary::GetFunction(const FunctionCallbackInfo<Value>& args) {
   if (!lib->PrepareFunction(env, *name, signature).To(&prepared)) {
     return;
   }
-  auto [fn, should_cache_symbol, should_cache_function] = prepared;
+  auto [fn, should_cache_symbol, should_cache_function] = std::move(prepared);
 
   if (should_cache_symbol) {
     lib->symbols_.emplace(*name, fn->ptr);
@@ -1066,7 +1066,8 @@ void DynamicLibrary::GetFunctions(const FunctionCallbackInfo<Value>& args) {
       if (!lib->PrepareFunction(env, *name, signature_object).To(&prepared)) {
         return;
       }
-      auto [fn, should_cache_symbol, should_cache_function] = prepared;
+      auto [fn, should_cache_symbol, should_cache_function] =
+          std::move(prepared);
 
       pending.push_back(ResolvedFunction{
           .name = *name,
@@ -1093,12 +1094,15 @@ void DynamicLibrary::GetFunctions(const FunctionCallbackInfo<Value>& args) {
       }
     }
 
-    for (const auto& item : pending) {
+    for (auto& item : pending) {
       if (item.should_cache_symbol) {
         lib->symbols_.emplace(item.name, item.fn->ptr);
       }
       if (item.should_cache_function) {
-        lib->functions_.emplace(item.name, item.fn);
+        // A signature getter may have already cached a function for this
+        // name. Keep that one and bind the callable to it, since only
+        // entries in functions_ are invalidated by Close().
+        item.fn = lib->functions_.emplace(item.name, item.fn).first->second;
       }
     }
 

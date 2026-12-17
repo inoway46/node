@@ -70,7 +70,7 @@ const clientSession = await connect(serverEndpoint.address, {
   }, 4),
   onpathvalidation: mustCall((result, newLocal, newRemote, oldLocal, oldRemote, preferred) => {
     assert.strictEqual(result, 'success');
-    assertEqualAddress(newLocal, clientSession.endpoint.address);
+    assertEqualAddress(newLocal, clientSession.connection.endpoint.address);
     assertEqualAddress(newRemote, preferredEndpoint.address);
     assert.strictEqual(oldLocal, null);
     assert.strictEqual(oldRemote, null);
@@ -83,16 +83,16 @@ const clientSession = await connect(serverEndpoint.address, {
 await clientSession.opened;
 
 // Send two datagrams.
-await clientSession.sendDatagram(new Uint8Array([1]));
-await clientSession.sendDatagram(new Uint8Array([2]));
+clientSession.sendDatagram(new Uint8Array([1]));
+clientSession.sendDatagram(new Uint8Array([2]));
 
 await serverPathValidated.promise;
 
 // Send more datagrams after the preferred address migration completes
 // To show that data is still flowing after we close the original
 // endpoint.
-await clientSession.sendDatagram(new Uint8Array([3]));
-await clientSession.sendDatagram(new Uint8Array([4]));
+clientSession.sendDatagram(new Uint8Array([3]));
+clientSession.sendDatagram(new Uint8Array([4]));
 
 await Promise.all([serverGot.promise, allStatusDone.promise]);
 

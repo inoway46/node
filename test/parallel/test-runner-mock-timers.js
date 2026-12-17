@@ -2,9 +2,9 @@
 'use strict';
 process.env.NODE_TEST_KNOWN_GLOBALS = 0;
 const common = require('../common');
+const { getAbortAlgorithmCount } = require('internal/abort_controller');
 
 const assert = require('node:assert');
-const { listenerCount } = require('node:events');
 const { it, mock, describe } = require('node:test');
 const nodeTimers = require('node:timers');
 const nodeTimersPromises = require('node:timers/promises');
@@ -570,11 +570,11 @@ describe('Mock Timers Test Suite', () => {
             signal: controller.signal,
           });
 
-          assert.strictEqual(listenerCount(controller.signal, 'abort'), 1);
+          assert.strictEqual(getAbortAlgorithmCount(controller.signal), 1);
 
           t.mock.timers.tick(500);
           await p;
-          assert.strictEqual(listenerCount(controller.signal, 'abort'), 0);
+          assert.strictEqual(getAbortAlgorithmCount(controller.signal), 0);
         });
 
         it('should reject given an an invalid signal instance', async (t) => {
@@ -711,7 +711,7 @@ describe('Mock Timers Test Suite', () => {
           let time = 0;
           async function run() {
             const times = [];
-            for await (const _ of nodeTimersPromises.setInterval(interval)) { // eslint-disable-line no-unused-vars
+            for await (const _ of nodeTimersPromises.setInterval(interval)) {
               time += interval;
               times.push(time);
               if (times.length === expectedIterations) break;
@@ -800,9 +800,9 @@ describe('Mock Timers Test Suite', () => {
           t.mock.timers.tick();
 
           await first;
-          assert.strictEqual(listenerCount(abortController.signal, 'abort'), 1);
+          assert.strictEqual(getAbortAlgorithmCount(abortController.signal), 1);
           await intervalIterator.return();
-          assert.strictEqual(listenerCount(abortController.signal, 'abort'), 0);
+          assert.strictEqual(getAbortAlgorithmCount(abortController.signal), 0);
         });
 
         it('should abort operation given an abort controller signal on a real use case', async (t) => {
@@ -814,7 +814,7 @@ describe('Mock Timers Test Suite', () => {
           let numIterations = 0;
           async function run() {
             const it = nodeTimersPromises.setInterval(interval, undefined, { signal });
-            for await (const _ of it) { // eslint-disable-line no-unused-vars
+            for await (const _ of it) {
               numIterations += 1;
               if (numIterations === 5) break;
             }

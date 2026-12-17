@@ -8,14 +8,8 @@
 // only, ignored when the key is not encrypted.
 
 import { hasCrypto, mustNotCall, skip } from '../common/index.mjs';
-import tmpdir from '../common/tmpdir.js';
 import * as fixtures from '../common/fixtures.mjs';
 import assert from 'node:assert';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-
-tmpdir.refresh();
 
 if (!hasCrypto) {
   skip('missing crypto');
@@ -27,36 +21,23 @@ if (!process.features.dtls) {
 
 const { connect, listen } = await import('node:dtls');
 
-const PASSPHRASE = 'correct horse battery staple';
+const PASSPHRASE = 'password';
 
-// Generate an encrypted key and a matching self-signed certificate rather
-// than checking a fixture in, so the passphrase is visible in the test.
-const dir = mkdtempSync(tmpdir.resolve('dtls-passphrase-'));
-let encryptedKey;
-let encryptedCert;
-try {
-  const keyPath = join(dir, 'key.pem');
-  const certPath = join(dir, 'cert.pem');
-  execFileSync('openssl', [
-    'genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048',
-    '-aes-256-cbc', '-pass', `pass:${PASSPHRASE}`, '-out', keyPath,
-  ], { stdio: 'ignore' });
-  execFileSync('openssl', [
-    'req', '-new', '-x509', '-key', keyPath, '-passin', `pass:${PASSPHRASE}`,
-    '-subj', '/CN=dtls-passphrase-test', '-days', '1', '-out', certPath,
-  ], { stdio: 'ignore' });
-  encryptedKey = readFileSync(keyPath, 'utf8');
-  encryptedCert = readFileSync(certPath, 'utf8');
-} catch {
-  rmSync(dir, { recursive: true, force: true });
-  skip('openssl command not available');
-}
-rmSync(dir, { recursive: true, force: true });
+const V12 = { minVersion: 'DTLSv1.2', maxVersion: 'DTLSv1.2' };
+const V13 = { minVersion: 'DTLSv1.3', maxVersion: 'DTLSv1.3' };
+
+// The encrypted key and certificate test-tls-passphrase uses. A fixed key,
+// rather than one generated for each run, matters to the failure cases
+// below: decrypting with the wrong passphrase gives random bytes, and about
+// one key in 256 has those pass the padding check and fail later, with a
+// different error.
+const encryptedKey = fixtures.readKey('rsa_private_encrypted.pem', 'utf8');
+const encryptedCert = fixtures.readKey('rsa_cert.crt', 'utf8');
 
 assert.match(encryptedKey, /^-----BEGIN ENCRYPTED PRIVATE KEY-----/);
 
 // The correct passphrase decrypts the key, and the endpoint serves with it.
-{
+for (const versions of [V12, V13]) {
   const echoed = Promise.withResolvers();
 
   const endpoint = listen((session) => {
@@ -67,12 +48,14 @@ assert.match(encryptedKey, /^-----BEGIN ENCRYPTED PRIVATE KEY-----/);
     passphrase: PASSPHRASE,
     host: '127.0.0.1',
     port: 0,
+    ...versions,
   });
 
   // Self-signed and not in any CA store, so verification is off here; the
   // point of the test is that the encrypted key loaded and can sign.
   const client = connect('127.0.0.1', endpoint.address.port, {
     rejectUnauthorized: false,
+    ...versions,
   });
 
   await client.opened;

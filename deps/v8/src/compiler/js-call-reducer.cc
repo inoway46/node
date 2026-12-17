@@ -1909,6 +1909,12 @@ TNode<Object> IteratingArrayBuiltinReducerAssembler::ReduceArrayPrototypeSort(
         // Load elem = temp_array[j].
         TNode<Object> elem = LoadElement<Object>(element_access, temp_array, j);
 
+        // Lowering the call can add eager deopts on its inputs, e.g. argument
+        // conversions for an inlined Wasm comparefn.  Earlier comparefn calls
+        // may have had side effects, so these deopts must not resume before
+        // the sort.
+        Checkpoint(SortContinueFromSnapshotEagerFrameState(frame_state_params));
+
         TNode<Object> comparefn_this = UndefinedConstant();
         TNode<Object> cmp_result =
             JSCall2(comparefn, comparefn_this, pivot, elem,
@@ -3645,18 +3651,28 @@ Reduction JSCallReducer::ReduceObjectPrototypeHasOwnProperty(Node* node) {
   // is no observable side effect between the {JSForInNext} and the
   // {JSCall} to Object.prototype.hasOwnProperty.
   //
-  // Also note that it's safe to look through the {JSToObject}, since the
-  // Object.prototype.hasOwnProperty does an implicit ToObject anyway, and
-  // these operations are not observable.
+  // Looking through {JSToObject(receiver)} is only valid when {receiver} is a
+  // JSReceiver; for primitives, {JSToObject} allocates a distinct wrapper.
   if (name->opcode() == IrOpcode::kJSForInNext) {
     JSForInNextNode n(name);
     if (n.Parameters().mode() != ForInMode::kGeneric) {
       Node* object = n.receiver();
       Node* cache_type = n.cache_type();
-      if (object->opcode() == IrOpcode::kJSToObject) {
-        object = NodeProperties::GetValueInput(object, 0);
+      bool check_receiver = false;
+      if (object->opcode() == IrOpcode::kJSToObject &&
+          NodeProperties::GetValueInput(object, 0) == receiver) {
+        if (!NodeProperties::CanBePrimitive(broker(), receiver, effect)) {
+          object = receiver;
+        } else if (ToObjectModeOf(object->op()) == ToObjectMode::kForInOrWith) {
+          object = receiver;
+          check_receiver = true;
+        }
       }
       if (object == receiver) {
+        if (check_receiver) {
+          receiver = effect = graph()->NewNode(simplified()->CheckReceiver(),
+                                               receiver, effect, control);
+        }
         // No need to repeat the map check if we can prove that there's no
         // observable side effect between {effect} and {name].
         if (!NodeProperties::NoObservableSideEffectBetween(effect, name)) {
@@ -4876,8 +4892,15 @@ JSCallReducer::ReduceCallOrConstructWithArrayLikeOrSpreadOfCreateArguments(
   // we can only optimize this in case the {node} was already inlined into
   // some other function (and same for the {arguments_list}).
   CreateArgumentsType const type = CreateArgumentsTypeOf(arguments_list->op());
-  FrameState frame_state =
-      FrameState{NodeProperties::GetFrameStateInput(arguments_list)};
+  Node* const frame_state_node =
+      NodeProperties::GetFrameStateInput(arguments_list);
+  if (frame_state_node->opcode() == IrOpcode::kDeadValue) {
+    // {arguments_list} may still be on the GraphReducer stack while its
+    // FrameState input has already been replaced with DeadValue by
+    // DeadCodeElimination.
+    return NoChange();
+  }
+  FrameState frame_state{frame_state_node};
 
   int formal_parameter_count;
   {

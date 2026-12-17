@@ -204,6 +204,9 @@ and `x-compress`, is left untouched, matching `fetch()`. As required by
 [RFC 9659](https://www.rfc-editor.org/rfc/rfc9659.html), a `zstd` frame that
 requires a window size larger than 8 MB fails to decode.
 
+By default, decompression removes `Content-Encoding` and `Content-Length` from
+both the response headers and `controller.rawHeaders`.
+
 **Parameters**
 
 * `opts` {Object} (optional)
@@ -211,6 +214,11 @@ requires a window size larger than 8 MB fails to decode.
     skipped. **Default:** `[204, 304]`.
   * `skipErrorResponses` {boolean} When `true`, responses with a status code
     >= 400 are not decompressed. **Default:** `true`.
+  * `preserveHeaders` {boolean} When `true`, keeps `Content-Encoding` and
+    `Content-Length` in both the response headers and `controller.rawHeaders`
+    while still decompressing the body. These headers describe the encoded
+    response, so `Content-Length` is the compressed size, not the decoded size.
+    Useful for implementing Fetch or XMLHttpRequest semantics. **Default:** `false`.
   * `maxSize` {number} Maximum decompressed response size in bytes for each
     decompression stage. The request fails with a
     `ResponseExceededMaxSizeError` if a stage exceeds this limit. Set to `0` to
@@ -280,12 +288,14 @@ dual-stack (IPv4 + IPv6) and custom lookup/storage implementations.
 **Parameters**
 
 * `opts` {Object} (optional)
-  * `maxTTL` {number} Maximum number of milliseconds a DNS record is cached,
-    regardless of the TTL returned by the resolver. **Default:** `0`
-    (use the TTL from the DNS record).
-  * `maxItems` {number} Maximum number of origins to cache simultaneously.
-    Oldest entries are evicted when the limit is reached. **Default:**
-    `Infinity`.
+  * `maxTTL` {number} Maximum number of milliseconds a DNS record is cached.
+    A record that `lookup` returns with a shorter TTL keeps its own TTL. A
+    record without a TTL, which includes every record from the default
+    lookup, is cached for `maxTTL`. **Default:** `10000` (10 seconds).
+  * `maxItems` {number} Maximum number of hostnames to cache at the same
+    time. When the cache is full, cached hostnames stay until their records
+    expire, and other hostnames are not looked up or cached: their requests
+    are resolved as if the interceptor were not used. **Default:** `Infinity`.
   * `dualStack` {boolean} When `true`, both IPv4 (`A`) and IPv6 (`AAAA`)
     records are looked up and the interceptor picks between them based on
     `affinity`. **Default:** `true`.
@@ -386,6 +396,8 @@ const agent = new Agent().compose(
 Deduplicates concurrent identical requests so that only one is sent over the
 wire. All waiting callers receive the same response once the in-flight request
 completes. Only safe HTTP methods (e.g. `GET`, `HEAD`) may be deduplicated.
+Requests that carry a body are never deduplicated, since the body is not part
+of the deduplication key.
 
 **Parameters**
 
@@ -425,8 +437,12 @@ const agent = new Agent().compose(
 
 ## Composing multiple interceptors
 
-Interceptors are applied in the order they appear in the `compose()` call.
-The first interceptor in the array wraps the outermost layer.
+Each interceptor passed to `compose()` wraps the dispatcher built from the
+interceptors before it. The last interceptor in the array is therefore the
+outermost layer: it is the first to see a request and the last to see its
+response. The first interceptor is the innermost one, closest to the
+underlying dispatcher. See [`Dispatcher.compose()`](./Dispatcher.md) for the
+order-sensitive built-in interceptors.
 
 ```js
 import { Agent, interceptors } from 'undici'
@@ -440,10 +456,12 @@ const agent = new Agent().compose([
 ])
 ```
 
-In the example above the request flow is:
+In the example above a request passes through the interceptors from last to
+first:
 
-1. **dns** — resolves and caches the target IP
-2. **retry** — retries the dispatch on transient failures
-3. **redirect** — follows any 3xx redirects
-4. **decompress** — decompresses the response body
-5. **responseError** — converts 4xx/5xx into thrown errors
+1. **responseError** — converts 4xx/5xx into thrown errors
+2. **decompress** — decompresses the response body
+3. **redirect** — follows any 3xx redirects, sending each hop through the
+   interceptors below it
+4. **retry** — retries the dispatch of each hop on transient failures
+5. **dns** — resolves and caches the IP of each hop's origin
