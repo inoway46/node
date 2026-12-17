@@ -52,17 +52,20 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
         with:
           extra_nix_config: sandbox = true
-      - name: Profile the first 200 Ninja steps
+      - name: Profile the first 200 Ninja steps with -j2
         shell: bash
         run: |
           test "$(uname -m)" = arm64
           mkdir logs "$RUNNER_TEMP/source"
           tar xzf tarballs/*.tar.gz -C "$RUNNER_TEMP/source" --strip-components=1
           cd "$RUNNER_TEMP/source"
+          sed -i '' 's/ninja -v -C/ninja -j2 -v -C/' tools/nix/v8.nix
+          grep -F 'ninja -j2 -v -C out/Release v8_deps_root' tools/nix/v8.nix
           drv=$(nix-instantiate -E '(import ./tools/nix/ci-shell.nix {}).v8Derivation')
           cd "$GITHUB_WORKSPACE"
           {
             echo "Commit $GITHUB_SHA, image $ImageOS $ImageVersion"
+            echo "V8 Ninja parallelism: -j2"
             echo "$drv"
             nix --version
             sw_vers
