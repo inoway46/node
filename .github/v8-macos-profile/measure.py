@@ -1,4 +1,4 @@
-"""Fork-only macOS probe. Compare two cold V8 builds on the same runner."""
+"""Fork-only macOS probe. Profile a full cold V8 build or its first 200 steps."""
 
 import csv
 import os
@@ -8,26 +8,15 @@ import subprocess
 import sys
 import threading
 import time
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-TARGET = 200
+SAMPLE_STEPS = 200
 CLANG = re.compile(r'\.?clang(?:\+\+)?(?:-\d+)?(?:-wrapped)?')
 
 
 def output(*cmd):
     return subprocess.check_output(cmd, text=True)
-
-
-def wait_for_idle():
-    # Nix's daemon may still be cleaning up after nix-build exits.
-    for _ in range(30):
-        names = {os.path.basename(line.strip()) for line in output('ps', '-axwwo', 'comm=').splitlines()}
-        if 'ninja' not in names and not any(CLANG.fullmatch(name) for name in names):
-            return
-        time.sleep(2)
-    raise RuntimeError('Ninja or clang is still running, refusing to overlap measurements')
 
 
 def sample():
@@ -82,14 +71,15 @@ def monitor(start, stopped, logs):
     return rows
 
 
-def profile(label, drv, summary):
-    wait_for_idle()
-    logs = Path('logs') / label
-    logs.mkdir()
-    print(f'Profiling {label}: {drv}')
-    print(f'\n### {label} — first {TARGET} Ninja steps\n\n`{drv}`\n', file=summary)
+def profile(drv, mode, summary):
+    if mode not in ('full', 'sample'):
+        raise ValueError(f'Unknown profile mode: {mode}')
+    logs = Path('logs')
+    scope = 'full build' if mode == 'full' else f'first {SAMPLE_STEPS} Ninja steps'
+    print(f'### V8 -j{os.environ["NINJA_JOBS"]} — {scope}\n\n`{drv}`\n', file=summary)
     print('| Ninja step | Seconds from buildPhase |\n|---|---:|', file=summary)
-    commands = Counter()
+    total = None
+    compilations = []
     times = []
     stopped = threading.Event()
     start = None
@@ -118,23 +108,29 @@ def profile(label, drv, summary):
                         print(line, end='')
                         continue
                     step, total, command = progress.groups()
+                    step, total = int(step), int(total)
                     expected = len(times) + 1
-                    if int(step) != expected:
+                    if step != expected:
                         raise RuntimeError(f'Expected step {expected}, got {step}')
                     if 'ccache ' in command:
                         raise RuntimeError('Unexpected compiler cache in V8 build')
-                    if command.startswith('clang++ ') and ' -c ' in command:
-                        commands[command] += 1
+                    compilations.append(command.startswith('clang++ ') and ' -c ' in command)
                     times.append(now - start)
                     elapsed = round(times[-1], 2)
                     print(f'{elapsed}s [{step}/{total}] {command.split()[-1]}')
-                    if int(step) in (1, 50, 100, 113, 114, 150, TARGET):
+                    if step in (1, 50, 100, 113, 114, 150, SAMPLE_STEPS, 1200, 1400, total):
                         print(f'| {step}/{total} | {elapsed} |', file=summary, flush=True)
-                    if int(step) == TARGET:
+                    if mode == 'sample' and step == SAMPLE_STEPS:
+                        if not any(compilations):
+                            raise RuntimeError('No V8 compilation in the sample')
                         print('Reached the sample limit. Interrupting Nix intentionally.')
                         break
                 else:
-                    raise RuntimeError(f'V8 did not reach step {TARGET}. Check for a cache hit or build failure.')
+                    if build.wait() != 0:
+                        raise subprocess.CalledProcessError(build.returncode, build.args)
+                    if len(times) < SAMPLE_STEPS or len(times) != total or not any(compilations):
+                        raise RuntimeError('Expected a complete cold V8 build. Check for a cache hit or missing steps.')
+                    print(f'| Nix finished | {time.monotonic() - start:.2f} |', file=summary)
             finally:
                 stopped.set()
                 if build.poll() is None:
@@ -147,29 +143,30 @@ def profile(label, drv, summary):
     samples = monitor_task.result()
     if not samples:
         raise RuntimeError('No resource samples collected')
+    report(summary, times[:SAMPLE_STEPS], compilations[:SAMPLE_STEPS],
+           [row for row in samples if row['seconds'] <= times[SAMPLE_STEPS - 1]])
+    if mode == 'full':
+        report(summary, times, compilations, samples)
+
+
+def report(summary, times, compilations, samples):
     gaps = [b - a for a, b in zip(times, times[1:])]
     metrics = {
-        f'Seconds to step {TARGET}': round(times[-1], 2),
+        'Elapsed seconds': round(times[-1], 2),
         'Longest progress gap (s)': round(max(gaps), 2),
         'Gaps of at least 60 s': sum(gap >= 60 for gap in gaps),
-        'clang++ compilations': sum(commands.values()),
+        'clang++ compilations': sum(compilations),
         'Samples': len(samples),
     }
     for key in ('busy_pct', 'clang_count', 'clang_cpu_pct', 'clang_rss_mib', 'compressor_mib', 'swap_used_mib'):
         metrics[f'Peak {key}'] = max(row[key] for row in samples)
     for key in ('swapins', 'swapouts', 'pageouts'):
         metrics[f'{key} (pages)'] = samples[-1][key] - samples[0][key]
-    return commands, metrics
+    print(f'\n| Metric | First {len(times)} steps |\n|---|---:|', file=summary)
+    for metric, value in metrics.items():
+        print(f'| {metric} | {value} |', file=summary)
 
 
 if __name__ == '__main__':
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-        j2_cmds, j2 = profile('j2', sys.argv[2], summary)
-        default_cmds, default = profile('default', sys.argv[1], summary)
-        shared = sum((default_cmds & j2_cmds).values())
-        print('\n### Cold build comparison (same runner, partial builds)\n', file=summary)
-        print('| Metric | Default | -j2 |\n|---|---:|---:|', file=summary)
-        for metric in default:
-            print(f'| {metric} | {default[metric]} | {j2[metric]} |', file=summary)
-        print(f'\nThe samples share {shared} identical clang++ compile commands. '
-              'Ninja may schedule different files in each sample.', file=summary)
+        profile(sys.argv[1], os.environ['PROFILE_MODE'], summary)
