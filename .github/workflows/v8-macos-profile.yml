@@ -52,27 +52,30 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
         with:
           extra_nix_config: sandbox = true
-      - name: Profile the first 200 Ninja steps with -j2
+      - name: Compare default Ninja parallelism and -j2 on the same runner
         shell: bash
         run: |
           test "$(uname -m)" = arm64
           mkdir logs "$RUNNER_TEMP/source"
           tar xzf tarballs/*.tar.gz -C "$RUNNER_TEMP/source" --strip-components=1
           cd "$RUNNER_TEMP/source"
+          expr='(import ./tools/nix/ci-shell.nix {}).v8Derivation'
+          default_drv=$(nix-instantiate -E "$expr")
           sed -i '' 's/ninja -v -C/ninja -j2 -v -C/' tools/nix/v8.nix
           grep -F 'ninja -j2 -v -C out/Release v8_deps_root' tools/nix/v8.nix
-          drv=$(nix-instantiate -E '(import ./tools/nix/ci-shell.nix {}).v8Derivation')
+          j2_drv=$(nix-instantiate -E "$expr")
+          test "$default_drv" != "$j2_drv"
           cd "$GITHUB_WORKSPACE"
           {
             echo "Commit $GITHUB_SHA, image $ImageOS $ImageVersion"
-            echo "V8 Ninja parallelism: -j2"
-            echo "$drv"
+            echo "Default: $default_drv"
+            echo "-j2: $j2_drv"
             nix --version
             sw_vers
             sysctl hw.ncpu hw.memsize machdep.cpu.brand_string
           } | tee logs/runner.txt
           # Keep the standard Nix dependency cache, but do not enable Node.js Cachix.
-          python3 -u .github/v8-macos-profile/measure.py "$drv"
+          python3 -u .github/v8-macos-profile/measure.py "$default_drv" "$j2_drv"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
