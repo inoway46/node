@@ -164,8 +164,8 @@ def profile(label, drv, summary):
 
 if __name__ == '__main__':
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-        default_cmds, default = profile('default', sys.argv[1], summary)
         j2_cmds, j2 = profile('j2', sys.argv[2], summary)
+        default_cmds, default = profile('default', sys.argv[1], summary)
         shared = sum((default_cmds & j2_cmds).values())
         print('\n### Cold build comparison (same runner, partial builds)\n', file=summary)
         print('| Metric | Default | -j2 |\n|---|---:|---:|', file=summary)

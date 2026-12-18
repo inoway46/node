@@ -52,7 +52,7 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
         with:
           extra_nix_config: sandbox = true
-      - name: Compare default Ninja parallelism and -j2 on the same runner
+      - name: Run Ninja with -j2 first, then default parallelism on the same runner
         shell: bash
         run: |
           test "$(uname -m)" = arm64
@@ -68,6 +68,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           {
             echo "Commit $GITHUB_SHA, image $ImageOS $ImageVersion"
+            echo "Build order: -j2 then default"
             echo "Default: $default_drv"
             echo "-j2: $j2_drv"
             nix --version
