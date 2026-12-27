@@ -1,0 +1,81 @@
+name: Verify LIEF frozen headers
+on:
+  push:
+    branches: [verify-frozen-66076]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'inoway46/node'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 3
+          sparse-checkout: deps/LIEF
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: v26.8.2
+          path: reported
+          sparse-checkout: deps/LIEF
+          persist-credentials: false
+      - name: Extract original headers from the parent of the fix
+        run: |
+          git log -3 --oneline
+          cp -r reported/deps legacy-fixed
+          sed -i '/^#include <utility>/i#include <functional>' legacy-fixed/LIEF/third-party/frozen/include/frozen/{map,set}.h
+          mkdir before
+          git archive HEAD~2 deps/LIEF/third-party/frozen/include | tar -x -C before
+          git diff HEAD~2 HEAD~1 -- deps/LIEF
+      - name: Build the reported translation unit and isolated headers
+        run: |
+          url=https://distfiles.gentoo.org/releases/amd64/autobuilds
+          file=$(curl -fsSL "$url/latest-stage3-amd64-llvm-systemd.txt" | awk '/^[0-9]/{print $1; exit}')
+          test -n "$file"
+          echo "$file"
+          curl -fsSL "$url/$file" -o /tmp/stage.tar.xz
+          curl -fsSL "$url/$file.DIGESTS" | awk '/^#/ {sha=($2=="SHA512")} sha && length($1)==128 && $2 ~ /xz$/ {print $1 "  /tmp/stage.tar.xz"}' | sha512sum -c -
+          docker import /tmp/stage.tar.xz local-gentoo
+          docker run --network none --rm -i -v "$PWD:/work:ro" -w /work local-gentoo /bin/bash -seu <<'SCRIPT'
+          export PATH="/usr/lib/llvm/bin:/usr/bin:/bin:$PATH"
+          source /etc/profile.env
+          clang++ --version
+          echo '#include <frozen/map.h>
+          static_assert(sizeof(frozen::map<int, int, 1>) > 0);' > /tmp/map.cpp
+          echo '#include <frozen/set.h>
+          static_assert(sizeof(frozen::set<int, 1>) > 0);' > /tmp/set.cpp
+          for v in default strict; do
+            options=(-std=gnu++20 -stdlib=libc++)
+            if [[ $v == strict ]]; then options+=(-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES); fi
+            echo '#include <version>' | clang++ "${options[@]}" -x c++ -E -dM - | grep '^#define _LIBCPP_VERSION '
+            for base in reported main; do
+              if [[ $base == reported ]]; then
+                root=reported/deps/LIEF
+                old=$root
+                new=legacy-fixed/LIEF
+              else
+                root=deps/LIEF
+                old=before/deps/LIEF
+                new=$root
+              fi
+              count=0
+              for src in "$root/src/platforms/android/version.cpp" /tmp/{map,set}.cpp; do
+                flags=("${options[@]}" -I$root/include -I$root/src -c "$src" -o /tmp/test.o)
+                headers=third-party/frozen/include
+                echo "Before $base $src"
+                if clang++ "${flags[@]}" -I$old/$headers 2>/tmp/error; then
+                  echo 'Already passes'
+                else
+                  head -10 /tmp/error
+                  grep -E 'error: .*undefined template .*std::(.*::)?less<' /tmp/error
+                  count=$((count+1))
+                fi
+                clang++ "${flags[@]}" -I$new/$headers
+                echo "After $base $src PASS"
+              done
+              echo "Gentoo $v $base: $count reproduced, all three passed after"
+            done
+          done
+          SCRIPT
