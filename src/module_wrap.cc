@@ -16,6 +16,7 @@
 #include <sys/stat.h>  // S_IFDIR
 
 #include <algorithm>
+#include <unordered_set>
 
 namespace node {
 namespace loader {
@@ -565,6 +566,17 @@ ModulePhase to_phase_constant(ModuleImportPhase phase) {
   }
 }
 
+ModuleImportPhase to_module_import_phase(ModulePhase phase) {
+  switch (phase) {
+    case kEvaluationPhase:
+      return ModuleImportPhase::kEvaluation;
+    case kDeferPhase:
+      return ModuleImportPhase::kDefer;
+    default:
+      UNREACHABLE();
+  }
+}
+
 static Local<Object> createImportAttributesContainer(
     Realm* realm,
     Isolate* isolate,
@@ -756,8 +768,8 @@ void ModuleWrap::Instantiate(const FunctionCallbackInfo<Value>& args) {
 
   {
     TryCatchScope try_catch(env);
-    USE(module->InstantiateModule(
-        context, ResolveModuleCallback, ResolveSourceCallback));
+    Maybe<bool> instantiated = module->InstantiateModule(
+        context, ResolveModuleCallback, ResolveSourceCallback);
 
     if (try_catch.HasCaught() && !try_catch.HasTerminated()) {
       CHECK(!try_catch.Message().IsEmpty());
@@ -769,6 +781,58 @@ void ModuleWrap::Instantiate(const FunctionCallbackInfo<Value>& args) {
       try_catch.ReThrow();
       return;
     }
+
+    if (instantiated.IsNothing() || !instantiated.FromJust()) {
+      return;
+    }
+  }
+
+  // InstantiateModule() resolves the whole graph, but only the module
+  // instantiate() was called on would otherwise drop its link array.
+  // Dependencies keep kLinkedRequestsSlot, which pins their imports.
+  obj->ReleaseLinkedRequests();
+}
+
+void ModuleWrap::ReleaseLinkedRequests() {
+  Isolate* isolate = env()->isolate();
+  LocalVector<Object> objects(isolate);
+  std::vector<ModuleWrap*> released;
+  std::unordered_set<ModuleWrap*> seen;
+  std::vector<ModuleWrap*> stack;
+  stack.push_back(this);
+
+  while (!stack.empty()) {
+    ModuleWrap* wrap = stack.back();
+    stack.pop_back();
+    if (!seen.insert(wrap).second) {
+      continue;
+    }
+
+    Local<Value> slot =
+        wrap->object()->GetInternalField(kLinkedRequestsSlot).As<Value>();
+    // Once released, linked_module_wraps_ is cleared and must not be
+    // followed: the dependency wrappers may already have been collected.
+    if (!slot->IsArray()) {
+      continue;
+    }
+
+    if (wrap->module_.Get(isolate)->GetStatus() >= Module::kInstantiated) {
+      objects.push_back(wrap->object());
+      released.push_back(wrap);
+    }
+
+    for (ModuleWrap* dep : wrap->linked_module_wraps_) {
+      if (dep != nullptr) {
+        stack.push_back(dep);
+      }
+    }
+  }
+
+  for (Local<Object> obj : objects) {
+    obj->SetInternalField(kLinkedRequestsSlot, Undefined(isolate));
+  }
+  for (ModuleWrap* wrap : released) {
+    wrap->linked_module_wraps_.clear();
   }
 }
 
@@ -785,8 +849,8 @@ void ModuleWrap::Evaluate(const FunctionCallbackInfo<Value>& args) {
   if (contextify_context != nullptr)
       microtask_queue = contextify_context->microtask_queue();
 
-  // module.evaluate(timeout, breakOnSigint)
-  CHECK_EQ(args.Length(), 2);
+  // module.evaluate(timeout, breakOnSigint, phase)
+  CHECK_EQ(args.Length(), 3);
 
   CHECK(args[0]->IsNumber());
   int64_t timeout;
@@ -796,6 +860,9 @@ void ModuleWrap::Evaluate(const FunctionCallbackInfo<Value>& args) {
 
   CHECK(args[1]->IsBoolean());
   bool break_on_sigint = args[1]->IsTrue();
+
+  CHECK(args[2]->IsInt32());
+  ModulePhase phase = static_cast<ModulePhase>(args[2].As<Int32>()->Value());
 
   ShouldNotAbortOnUncaughtScope no_abort_scope(realm->env());
   TryCatchScope try_catch(realm->env());
@@ -811,7 +878,13 @@ void ModuleWrap::Evaluate(const FunctionCallbackInfo<Value>& args) {
                                      isolate, &received_signal)
                                : std::nullopt;
 
-    result = module->Evaluate(context);
+    CHECK_NE(phase, kSourcePhase);
+    if (phase == kDeferPhase) {
+      result = module->EvaluateForImportDefer(context);
+    } else {
+      CHECK_EQ(phase, kEvaluationPhase);
+      result = module->Evaluate(context);
+    }
 
     Local<Value> res;
     if (result.ToLocal(&res) && microtask_queue) {
@@ -932,10 +1005,26 @@ void ModuleWrap::EvaluateSync(const FunctionCallbackInfo<Value>& args) {
   Local<Module> module = obj->module_.Get(isolate);
   Environment* env = realm->env();
 
+  // module.evaluateSync([phase])
+  CHECK_LE(args.Length(), 1);
+  ModulePhase phase = kEvaluationPhase;
+  if (args.Length() > 0) {
+    CHECK(args[0]->IsInt32());
+    phase = static_cast<ModulePhase>(args[0].As<Int32>()->Value());
+  }
+
   Local<Value> result;
   {
+    MaybeLocal<Value> maybe_result;
     TryCatchScope try_catch(env);
-    if (!module->Evaluate(context).ToLocal(&result)) {
+    if (phase == kDeferPhase) {
+      maybe_result = module->EvaluateForImportDefer(context);
+    } else {
+      CHECK_EQ(phase, kEvaluationPhase);
+      maybe_result = module->Evaluate(context);
+    }
+
+    if (!maybe_result.ToLocal(&result)) {
       if (try_catch.HasCaught()) {
         if (!try_catch.HasTerminated()) {
           try_catch.ReThrow();
@@ -965,12 +1054,19 @@ void ModuleWrap::GetNamespace(const FunctionCallbackInfo<Value>& args) {
   ModuleWrap* obj;
   ASSIGN_OR_RETURN_UNWRAP(&obj, args.This());
 
+  ModulePhase phase = kEvaluationPhase;
+  if (args.Length() > 0) {
+    CHECK(args[0]->IsInt32());
+    phase = static_cast<ModulePhase>(args[0].As<Int32>()->Value());
+  }
+
   Local<Module> module = obj->module_.Get(isolate);
   if (module->GetStatus() < Module::kInstantiated) {
     return THROW_ERR_MODULE_NOT_INSTANTIATED(realm->env());
   }
 
-  Local<Value> result = module->GetModuleNamespace();
+  Local<Value> result =
+      module->GetModuleNamespace(to_module_import_phase(phase));
   args.GetReturnValue().Set(result);
 }
 

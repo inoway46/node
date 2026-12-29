@@ -699,12 +699,12 @@ MaybeLocal<Object> Http2StreamPerformanceEntryTraits::GetDetails(
   Local<Object> obj = Object::New(env->isolate());
 
 #define SET(name, val)                                                         \
-  if (!obj->Set(                                                               \
-          env->context(),                                                      \
-          env->name(),                                                         \
-          Number::New(                                                         \
-            env->isolate(),                                                    \
-            static_cast<double>(entry.details.val))).IsJust()) {               \
+  if (!obj->DefineOwnProperty(                                                 \
+              env->context(),                                                  \
+              env->name(),                                                     \
+              Number::New(env->isolate(),                                      \
+                          static_cast<double>(entry.details.val)))             \
+           .IsJust()) {                                                        \
     return MaybeLocal<Object>();                                               \
   }
 
@@ -714,13 +714,13 @@ MaybeLocal<Object> Http2StreamPerformanceEntryTraits::GetDetails(
 #undef SET
 
 #define SET(name, val)                                                         \
-  if (!obj->Set(                                                               \
-          env->context(),                                                      \
-          env->name(),                                                         \
-          Number::New(                                                         \
-              env->isolate(),                                                  \
-              (entry.details.val - entry.details.start_time) / 1e6))           \
-                  .IsJust()) {                                                 \
+  if (!obj->DefineOwnProperty(                                                 \
+              env->context(),                                                  \
+              env->name(),                                                     \
+              Number::New(                                                     \
+                  env->isolate(),                                              \
+                  (entry.details.val - entry.details.start_time) / 1e6))       \
+           .IsJust()) {                                                        \
     return MaybeLocal<Object>();                                               \
   }
 
@@ -738,12 +738,12 @@ MaybeLocal<Object> Http2SessionPerformanceEntryTraits::GetDetails(
   Local<Object> obj = Object::New(env->isolate());
 
 #define SET(name, val)                                                         \
-  if (!obj->Set(                                                               \
-          env->context(),                                                      \
-          env->name(),                                                         \
-          Number::New(                                                         \
-            env->isolate(),                                                    \
-            static_cast<double>(entry.details.val))).IsJust()) {               \
+  if (!obj->DefineOwnProperty(                                                 \
+              env->context(),                                                  \
+              env->name(),                                                     \
+              Number::New(env->isolate(),                                      \
+                          static_cast<double>(entry.details.val)))             \
+           .IsJust()) {                                                        \
     return MaybeLocal<Object>();                                               \
   }
 
@@ -756,13 +756,14 @@ MaybeLocal<Object> Http2SessionPerformanceEntryTraits::GetDetails(
   SET(stream_average_duration_string, stream_average_duration)
   SET(stream_count_string, stream_count)
 
-  if (!obj->Set(env->context(),
-                env->type_string(),
-                FIXED_ONE_BYTE_STRING(
-                    env->isolate(),
-                    (entry.details.session_type == NGHTTP2_SESSION_SERVER)
-                        ? "server"
-                        : "client"))
+  if (!obj->DefineOwnProperty(
+              env->context(),
+              env->type_string(),
+              FIXED_ONE_BYTE_STRING(
+                  env->isolate(),
+                  (entry.details.session_type == NGHTTP2_SESSION_SERVER)
+                      ? "server"
+                      : "client"))
            .IsJust()) {
     return MaybeLocal<Object>();
   }
@@ -1260,18 +1261,11 @@ int Http2Session::OnInvalidFrame(nghttp2_session* handle,
     return 1;
   }
 
-  // If the error is fatal or if error code is one of the following
-  // we emit and error:
+  // Do not treat NGHTTP2_ERR_PROTO as a session error here. It can
+  // also indicate a stream error. Connection errors are handled by
+  // OnFrameSent() and SendPendingData() when nghttp2 sends a GOAWAY.
   //
   // ERR_STREAM_CLOSED: An invalid frame has been received in a closed stream.
-  //
-  // ERR_PROTO: The RFC 7540 specifies:
-  // "An endpoint that encounters a connection error SHOULD first send a GOAWAY
-  // frame (Section 6.8) with the stream identifier of the last stream that it
-  // successfully received from its peer.
-  // The GOAWAY frame includes an error code that indicates the type of error"
-  // The GOAWAY frame is already sent by nghttp2. We emit the error
-  // to liberate the Http2Session to destroy.
   //
   // ERR_FLOW_CONTROL: A WINDOW_UPDATE on stream 0 pushed the connection-level
   // flow control window past 2^31-1. nghttp2 sends GOAWAY internally but
@@ -1279,8 +1273,7 @@ int Http2Session::OnInvalidFrame(nghttp2_session* handle,
   // causing a memory leak.
   if (nghttp2_is_fatal(lib_error_code) ||
       lib_error_code == NGHTTP2_ERR_STREAM_CLOSED ||
-      lib_error_code == NGHTTP2_ERR_FLOW_CONTROL ||
-      lib_error_code == NGHTTP2_ERR_PROTO) {
+      lib_error_code == NGHTTP2_ERR_FLOW_CONTROL) {
     Environment* env = session->env();
     Isolate* isolate = env->isolate();
     HandleScope scope(isolate);

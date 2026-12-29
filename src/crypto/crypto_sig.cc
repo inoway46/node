@@ -83,7 +83,7 @@ std::unique_ptr<BackingStore> Node_SignFinal(Environment* env,
                                              const EVPKeyPointer& pkey,
                                              int padding,
                                              std::optional<int> pss_salt_len) {
-  auto data = mdctx.digestFinal(mdctx.getExpectedSize());
+  auto data = mdctx.digestFinal();
   if (!data) [[unlikely]]
     return nullptr;
 
@@ -258,7 +258,7 @@ ByteSource SignPrehashed(Environment* env,
     return {};
   }
 
-  auto data = context.digestFinal(context.getExpectedSize());
+  auto data = context.digestFinal();
   if (!data) [[unlikely]] {
     return {};
   }
@@ -295,7 +295,7 @@ bool VerifyPrehashed(const EVPKeyPointer& key,
     return false;
   }
 
-  auto data = context.digestFinal(context.getExpectedSize());
+  auto data = context.digestFinal();
   if (!data) [[unlikely]] {
     return false;
   }
@@ -317,6 +317,14 @@ SignBase::Error SignBase::Init(const char* digest) {
 
   if (!mdctx_.digestInit(md)) [[unlikely]] {
     mdctx_.reset();
+    return Error::Init;
+  }
+
+  // Sign and Verify cannot set the output length of an XOF. Reject XOFs that
+  // have no default output length (e.g., SHAKE since OpenSSL 3.4) here.
+  if (!mdctx_.getExpectedSize()) [[unlikely]] {
+    mdctx_.reset();
+    MarkInvalidXofLength();
     return Error::Init;
   }
 
@@ -532,7 +540,7 @@ SignBase::Error Verify::VerifyFinal(const EVPKeyPointer& pkey,
   *verify_result = false;
   EVPMDCtxPointer mdctx = std::move(mdctx_);
 
-  auto data = mdctx.digestFinal(mdctx.getExpectedSize());
+  auto data = mdctx.digestFinal();
   if (!data) [[unlikely]]
     return Error::PublicKey;
 

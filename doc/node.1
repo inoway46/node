@@ -880,6 +880,10 @@ dtls documentation for details.
 .It Fl -experimental-eventsource
 Enable exposition of EventSource Web API on the global scope.
 .
+.It Fl -experimental-fileapi
+Enable exposition of the File API globals \fBFileReader\fR, \fBFileReaderSync\fR,
+and \fBProgressEvent\fR on the global scope.
+.
 .It Fl -experimental-import-meta-resolve
 Enable experimental \fBimport.meta.resolve()\fR parent URL support, which allows
 passing a second \fBparentURL\fR argument for contextual resolution.
@@ -887,6 +891,9 @@ Previously gated the entire \fBimport.meta.resolve\fR feature.
 .
 .It Fl -experimental-inspector-network-resource
 Enable experimental support for inspector network resources.
+.
+.It Fl -experimental-json5
+Enable the experimental \fBnode:formats/json5\fR module.
 .
 .It Fl -experimental-jsonc
 Enable the experimental \fBnode:formats/jsonc\fR module.
@@ -948,6 +955,15 @@ collecting code coverage from tests for more details.
 Enable module mocking in the test runner.
 This feature requires \fB--allow-worker\fR if used with the Permission Model.
 .
+.It Fl -experimental-test-repeat
+The total number of times to execute each selected test, including the first
+execution. The value must be an integer between \fB1\fR and \fB4294967295\fR. The
+default is \fB1\fR. Test and suite \fBrepeat\fR options take precedence over this
+value. See the documentation on repeating tests for more details.
+A value greater than \fB1\fR cannot be used with \fB--test-update-snapshots\fR. Snapshot
+update mode executes every test once, so run the tests again without
+\fB--test-update-snapshots\fR to check them across repetitions.
+.
 .It Fl -experimental-test-tag-filter Ns = Ns Ar '<expr>'
 Run only tests that match the provided boolean tag-filter expression. Tests
 declare tags via the \fBtags\fR option on \fBtest()\fR, \fBit()\fR, \fBsuite()\fR, or
@@ -960,6 +976,9 @@ The flag may be specified more than once; multiple expressions are combined
 with AND, so a test must satisfy every expression to run.
 A malformed expression causes the test runner to exit with a non-zero status
 before running any tests.
+.
+.It Fl -experimental-toml
+Enable the experimental \fBnode:formats/toml\fR module.
 .
 .It Fl -experimental-vm-modules
 Enable experimental ES Module support in the \fBnode:vm\fR module.
@@ -1281,7 +1300,7 @@ Disable the experimental \fBnode:ffi\fR module.
 This flag is only available in builds with FFI support.
 .
 .It Fl -no-experimental-global-navigator
-Disable exposition of Navigator API on the global scope.
+Alias for \fB--no-global-navigator\fR.
 .
 .It Fl -no-experimental-import-text
 Disable importing modules with \fBwith { type: 'text' }\fR.
@@ -1304,6 +1323,9 @@ Hide extra information on fatal exception that causes exit.
 .It Fl -no-force-async-hooks-checks
 Disables runtime checks for \fBasync_hooks\fR. These will still be enabled
 dynamically when \fBasync_hooks\fR is enabled.
+.
+.It Fl -no-global-navigator
+Disable exposition of Navigator API on the global scope.
 .
 .It Fl -no-global-search-paths
 Do not search modules from global paths like \fB$HOME/.node_modules\fR and
@@ -1812,6 +1834,7 @@ subtests inherit this value from their parent. The default value is \fBInfinity\
 .
 .It Fl -test-update-snapshots
 Regenerates the snapshot files used by the test runner for snapshot testing.
+It cannot be used with an \fB--experimental-test-repeat\fR value greater than \fB1\fR.
 .
 .It Fl -throw-deprecation
 Throw errors for deprecations.
@@ -2357,9 +2380,13 @@ one is included in the list below.
 .It
 \fB--experimental-eventsource\fR
 .It
+\fB--experimental-fileapi\fR
+.It
 \fB--experimental-import-meta-resolve\fR
 .It
 \fB--experimental-json-modules\fR
+.It
+\fB--experimental-json5\fR
 .It
 \fB--experimental-jsonc\fR
 .It
@@ -2386,6 +2413,8 @@ one is included in the list below.
 \fB--experimental-strip-private-modules\fR
 .It
 \fB--experimental-test-isolation\fR
+.It
+\fB--experimental-toml\fR
 .It
 \fB--experimental-top-level-await\fR
 .It
@@ -2468,6 +2497,8 @@ one is included in the list below.
 \fB--no-extra-info-on-fatal-exception\fR
 .It
 \fB--no-force-async-hooks-checks\fR
+.It
+\fB--no-global-navigator\fR
 .It
 \fB--no-global-search-paths\fR
 .It

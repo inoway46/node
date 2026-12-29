@@ -47,6 +47,7 @@
     'node_use_quic%': 'false',
     'node_use_dtls%': 'false',
     'node_use_sqlite%': 'true',
+    'node_use_toml%': 'false',
     'node_use_ffi%': 'false',
     'node_use_yaml%': 'true',
     'node_use_v8_platform%': 'true',
@@ -111,6 +112,7 @@
       'src/compile_cache.cc',
       'src/connect_wrap.cc',
       'src/connection_wrap.cc',
+      'src/crc64_nvme.cc',
       'src/dataqueue/queue.cc',
       'src/debug_utils.cc',
       'src/embedded_data.cc',
@@ -155,10 +157,12 @@
       'src/node_external_reference.cc',
       'src/node_file.cc',
       'src/node_file_utils.cc',
+      'src/node_hash.cc',
       'src/node_http_parser.cc',
       'src/node_http2.cc',
       'src/node_i18n.cc',
       'src/node_ipc_serdes.cc',
+      'src/node_json5.cc',
       'src/node_locks.cc',
       'src/node_main_instance.cc',
       'src/node_messaging.cc',
@@ -243,6 +247,7 @@
       'src/connect_wrap.h',
       'src/connection_wrap.h',
       'src/cppgc_helpers.h',
+      'src/crc64_nvme.h',
       'src/cppgc_helpers.cc',
       'src/dataqueue/queue.h',
       'src/debug_utils.h',
@@ -256,6 +261,7 @@
       'src/histogram.h',
       'src/histogram-inl.h',
       'src/js_stream.h',
+      'src/json5_parser.h',
       'src/json_strip_impl.h',
       'src/json_utils.h',
       'src/memory_tracker.h',
@@ -367,6 +373,7 @@
       'src/quic/bindingdata.cc',
       'src/quic/cid.cc',
       'src/quic/data.cc',
+      'src/quic/defs.cc',
       'src/quic/packet.cc',
       'src/quic/preferredaddress.cc',
       'src/quic/sessionticket.cc',
@@ -500,6 +507,7 @@
     'node_cctest_quic_sources': [
       'test/cctest/test_quic_arena.cc',
       'test/cctest/test_quic_cid.cc',
+      'test/cctest/test_quic_endpoint_hostkey.cc',
       'test/cctest/test_quic_error.cc',
       'test/cctest/test_quic_preferredaddress.cc',
       'test/cctest/test_quic_tokenbucket.cc',
@@ -522,6 +530,9 @@
     ],
     'node_yaml_sources': [
       'src/node_yaml.cc',
+    ],
+    'node_toml_sources': [
+      'src/node_toml.cc',
     ],
     'node_ffi_sources': [
       'src/node_ffi.cc',
@@ -929,6 +940,14 @@
         [ 'node_use_sqlite=="true"', {
           'sources': [
             '<@(node_sqlite_sources)',
+          ],
+        }],
+        [ 'node_use_toml=="true"', {
+          'sources': [
+            '<@(node_toml_sources)',
+          ],
+          'dependencies': [
+            'deps/pomodoro/pomodoro.gyp:pomodoro',
           ],
         }],
         [ 'node_use_ffi=="true"', {

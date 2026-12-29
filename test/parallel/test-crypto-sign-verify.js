@@ -604,6 +604,20 @@ for (const pair of [
   }
 }
 
+// Since OpenSSL 3.4, SHAKE has no default output length, and Sign and Verify have no way to set it.
+// Such digests should be rejected upfront instead of failing when the digest is finalized.
+if (!isBoringSSL && hasOpenSSL(3, 4)) {
+  const invalidXofLength = {
+    code: 'ERR_OSSL_EVP_NOT_XOF_OR_INVALID_LENGTH',
+    name: 'Error',
+    message: /not XOF or invalid length/,
+  };
+  for (const algorithm of ['shake128', 'SHAKE128', 'shake256', 'SHAKE256']) {
+    assert.throws(() => crypto.createSign(algorithm), invalidXofLength);
+    assert.throws(() => crypto.createVerify(algorithm), invalidXofLength);
+  }
+}
+
 // Ed25519ctx: Ed25519 with context string.
 if (hasOpenSSL(3, 2)) {
   const privKey = fixtures.readKey('ed25519_private.pem', 'ascii');

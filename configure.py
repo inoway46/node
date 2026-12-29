@@ -28,7 +28,7 @@ tools_path = Path('tools')
 
 sys.path.insert(0, str(tools_path / 'gyp' / 'pylib'))
 from gyp.common import GetFlavor
-from packaging.version import Version
+from gyp.simple_version import Version
 
 # imports in tools/configure.d
 sys.path.insert(0, str(tools_path / 'configure.d'))
@@ -1102,6 +1102,12 @@ parser.add_argument('--without-ffi',
     dest='without_ffi',
     default=None,
     help='build without FFI (Foreign Function Interface) support')
+
+parser.add_argument('--without-toml',
+    action='store_true',
+    dest='without_toml',
+    default=None,
+    help='build with pomodoro (enables node:formats/toml)')
 
 parser.add_argument('--without-yaml',
     action='store_true',
@@ -2488,12 +2494,7 @@ def configure_lief(o):
   configure_library('lief', o, pkgname='LIEF')
 
 def perfetto_supported():
-  if flavor in ('aix', 'cloudabi', 'openbsd', 'os400', 'solaris'):
-    return False
-  if flavor == 'mac' and (options.dest_cpu or host_arch_cc()) in ('x86', 'x64'):
-    return False
-
-  return (options.dest_cpu or host_arch_cc()) != "s390x"
+  return flavor not in ('aix', 'cloudabi', 'openbsd', 'os400', 'solaris') and not (flavor == 'mac' and (options.dest_cpu or host_arch_cc()) in ('x86', 'x64'))
 
 def configure_perfetto(o):
   if options.without_perfetto:
@@ -2559,6 +2560,9 @@ def configure_ffi(o):
     return
 
   configure_library('ffi', o, pkgname='libffi')
+
+def configure_toml(o):
+  o['variables']['node_use_toml'] = b(not options.without_toml)
 
 def configure_quic(o):
   if options.experimental_quic and options.without_ssl:
@@ -3110,6 +3114,7 @@ configure_perfetto(output);
 configure_sqlite(output);
 configure_ffi(output);
 configure_library('temporal_capi', output)
+configure_toml(output)
 configure_library('uvwasi', output)
 configure_library('zstd', output, pkgname='libzstd')
 configure_v8(output, configurations)

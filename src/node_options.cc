@@ -410,6 +410,12 @@ void EnvironmentOptions::CheckOptions(std::vector<std::string>* errors,
     }
   }
 
+  // A count of 1 does not repeat anything, so it is allowed when updating.
+  if (test_runner_repeat > 1 && test_runner_update_snapshots) {
+    errors->push_back("either --experimental-test-repeat or "
+                      "--test-update-snapshots can be used, not both");
+  }
+
   if (test_runner) {
     if (test_isolation == "none") {
       debug_options_.allow_attaching_debugger = true;
@@ -806,6 +812,11 @@ EnvironmentOptionsParser::EnvironmentOptionsParser() {
             BOOL_FIELD(experimental_eventsource),
             kAllowedInEnvvar,
             false);
+  AddOption("--experimental-fileapi",
+            "experimental File API globals",
+            BOOL_FIELD(experimental_fileapi),
+            kAllowedInEnvvar,
+            false);
   AddOption("--experimental-fetch", "", NoOp{}, kAllowedInEnvvar);
 #if HAVE_FFI
   AddOption("--experimental-ffi",
@@ -840,9 +851,17 @@ EnvironmentOptionsParser::EnvironmentOptionsParser() {
             BOOL_FIELD(experimental_vfs),
             kAllowedInEnvvar,
             true);
+  AddOption("--experimental-json5",
+            "experimental node:formats/json5 module",
+            BOOL_FIELD(experimental_json5),
+            kAllowedInEnvvar);
   AddOption("--experimental-jsonc",
             "experimental node:formats/jsonc module",
             BOOL_FIELD(experimental_jsonc),
+            kAllowedInEnvvar);
+  AddOption("--experimental-toml",
+            "experimental node:formats/toml module",
+            BOOL_FIELD(experimental_toml),
             kAllowedInEnvvar);
   AddOption("--experimental-yaml",
             "experimental node:formats/yaml module",
@@ -881,9 +900,14 @@ EnvironmentOptionsParser::EnvironmentOptionsParser() {
             "file used to persist localStorage data",
             &EnvironmentOptions::localstorage_file,
             kAllowedInEnvvar);
+  AddOption("--global-navigator",
+            "expose Navigator API on the global scope",
+            BOOL_FIELD(global_navigator),
+            kAllowedInEnvvar,
+            true);
   AddOption("--experimental-global-navigator",
-            "expose experimental Navigator API on the global scope",
-            BOOL_FIELD(experimental_global_navigator),
+            "alias for --global-navigator",
+            BOOL_FIELD(global_navigator),
             kAllowedInEnvvar,
             true);
   AddOption("--experimental-global-webcrypto", "", NoOp{}, kAllowedInEnvvar);
@@ -1297,6 +1321,14 @@ EnvironmentOptionsParser::EnvironmentOptionsParser() {
             kDisallowedInEnvvar,
             false,
             OptionNamespaces::kTestRunnerNamespace);
+  AddOption("[has_test_repeat]", "", BOOL_FIELD(has_test_repeat));
+  AddOption("--experimental-test-repeat",
+            "run each test the given number of times",
+            &EnvironmentOptions::test_runner_repeat,
+            kDisallowedInEnvvar,
+            OptionNamespaces::kTestRunnerNamespace,
+            kStrictOptionParsing);
+  Implies("--experimental-test-repeat", "[has_test_repeat]");
   AddOption("--experimental-test-snapshots",
             "",
             NoOp{},

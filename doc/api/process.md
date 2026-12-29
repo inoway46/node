@@ -1540,6 +1540,18 @@ emitMyWarning();
 // Emits nothing
 ```
 
+## `process.entrypoint`
+
+<!-- YAML
+added: REPLACEME
+-->
+
+* Type: {string | undefined}
+
+The URL of the entry point that Node.js was started with, such as
+`'file:///path/to/app.js'`. Worker threads inherit this value. If Node.js was
+started without an entry point, such as in the REPL, the value is {undefined}.
+
 ## `process.env`
 
 <!-- YAML
@@ -1731,6 +1743,9 @@ added:
   - v23.11.0
   - v22.15.0
 changes:
+  - version: v27.0.0-alpha.0.5.0
+    pr-url: https://github.com/nodejs/node/pull/68454
+    description: The API is no longer experimental.
   - version: v26.1.0
     pr-url: https://github.com/nodejs/node/pull/62878
     description: A failed `execve(2)` system call now throws an exception
@@ -1738,8 +1753,6 @@ changes:
                  callbacks registered via the embedder API are no longer
                  invoked before the `execve(2)` call.
 -->
-
-> Stability: 1 - Experimental
 
 * `file` {string} The name or path of the executable file to run.
 * `args` {string\[]} List of string arguments. No argument can contain a null-byte (`\u0000`).
@@ -2058,8 +2071,6 @@ changes:
     pr-url: https://github.com/nodejs/node/pull/60600
     description: Type stripping is now stable.
 -->
-
-> Stability: 1.2 - Release candidate
 
 * Type: {boolean|string}
 

@@ -1900,12 +1900,13 @@ void Environment::CheckImmediate(uv_check_t* handle) {
     return;
 
   do {
-    MakeCallback(env->isolate(),
+    MakeCallback(env,
                  env->process_object(),
                  env->immediate_callback_function(),
                  0,
                  nullptr,
-                 {0, 0}).ToLocalChecked();
+                 {0, 0})
+        .ToLocalChecked();
   } while (env->immediate_info()->has_outstanding() && env->can_call_into_js());
 
   if (env->immediate_info()->ref_count() == 0)
@@ -2684,8 +2685,6 @@ size_t Environment::HeapProfileNearHeapLimitCallback(
   env->is_in_heap_profile_near_heap_limit_callback_ = true;
   auto reset_in_callback = OnScopeLeave(
       [env]() { env->is_in_heap_profile_near_heap_limit_callback_ = false; });
-  auto restore_initial_limit = OnScopeLeave(
-      [env]() { env->isolate()->AutomaticallyRestoreInitialHeapLimit(0.95); });
   auto uninstall_callback = [env]() {
     env->RemoveHeapProfileNearHeapLimitCallback(0);
   };
@@ -2707,11 +2706,16 @@ size_t Environment::HeapProfileNearHeapLimitCallback(
     // Defer throwing to avoid interfering with V8's heap-limit handling.
     env->SetImmediate([filename = std::move(filename)](Environment* env) {
       HandleScope handle_scope(env->isolate());
+      // Keep the extra headroom until the deferred exception can be thrown.
+      env->isolate()->AutomaticallyRestoreInitialHeapLimit(0.95);
       permission::Permission::ThrowAccessDenied(
           env, permission::PermissionScope::kFileSystemWrite, filename);
     });
     return new_limit;
   }
+
+  auto restore_initial_limit = OnScopeLeave(
+      [env]() { env->isolate()->AutomaticallyRestoreInitialHeapLimit(0.95); });
 
   Debug(env, DebugCategory::DIAGNOSTICS, "Writing %s...\n", *name);
 

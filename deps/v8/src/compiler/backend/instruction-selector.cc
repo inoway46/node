@@ -8,6 +8,7 @@
 #include <optional>
 
 #include "include/v8-internal.h"
+#include "src/base/container-utils.h"
 #include "src/base/iterator.h"
 #include "src/base/logging.h"
 #include "src/base/strong-alias.h"
@@ -309,71 +310,48 @@ Instruction* InstructionSelector::Emit(Instruction* instr) {
   return instr;
 }
 
-namespace {
-bool is_exclusive_user_of(const Graph* graph, OpIndex user, OpIndex value) {
-  DCHECK(user.valid());
-  DCHECK(value.valid());
-  const Operation& value_op = graph->Get(value);
-  const Operation& user_op = graph->Get(user);
-  size_t use_count = base::count_if(
-      user_op.inputs(), [value](OpIndex input) { return input == value; });
-  if (V8_UNLIKELY(use_count == 0)) {
-    // We have a special case here:
-    //
-    //         value
-    //           |
-    // TruncateWord64ToWord32
-    //           |
-    //         user
-    //
-    // If emitting user performs the truncation implicitly, we end up calling
-    // CanCover with value and user such that user might have no (direct) uses
-    // of value. There are cases of other unnecessary operations that can lead
-    // to the same situation (e.g. bitwise and, ...). In this case, we still
-    // cover if value has only a single use and this is one of the direct
-    // inputs of user, which also only has a single use (in user).
-    // TODO(nicohartmann@): We might generalize this further if we see use
-    // cases.
-    if (!value_op.saturated_use_count.Is(1)) return false;
-    for (auto input : user_op.inputs()) {
-      const Operation& input_op = graph->Get(input);
-      const size_t indirect_use_count = base::count_if(
-          input_op.inputs(), [value](OpIndex input) { return input == value; });
-      if (indirect_use_count > 0) {
-        return input_op.saturated_use_count.Is(1);
-      }
-    }
-    return false;
-  }
-  DCHECK_LE(use_count,
-            graph->Get(value).saturated_use_count.GetMaybeSaturated());
-  return value_op.saturated_use_count.Is(static_cast<int>(use_count));
-}
-}  // namespace
-
 bool InstructionSelector::InCurrentBlock(OpIndex node) const {
   return block(schedule(), node) == current_block_;
 }
 
 bool InstructionSelector::CanCover(OpIndex user, OpIndex node) const {
+  DCHECK(user.valid());
+  DCHECK(node.valid());
+
   // 1. Both {user} and {node} must be in the same basic block.
   if (!InCurrentBlock(node)) {
     return false;
   }
 
+  // 2. {node} must have a single static use edge in the graph and must not
+  // already be marked as used by a previously selected instruction (e.g. via
+  // address reassociation peeking through an intermediate operation). Check
+  // this even for pure nodes, since covering a pure node can in turn cover an
+  // effectful input such as a load.
   const Operation& op = Get(node);
-  // 2. If node does not produce anything, it can be covered.
-  if (op.Effects().produces.bits() == 0) {
-    return is_exclusive_user_of(schedule(), user, node);
-  }
-
-  // 3. Otherwise, the {node}'s effect level must match the {user}'s.
-  if (GetEffectLevel(node) != current_effect_level_) {
+  if (!op.saturated_use_count.Is(1) || IsReallyUsed(node)) {
     return false;
   }
 
-  // 4. Only {node} must have value edges pointing to {user}.
-  return is_exclusive_user_of(schedule(), user, node);
+  // 3. If {node} produces effects, its effect level must match {user}'s.
+  if (op.Effects().produces.bits() != 0 &&
+      GetEffectLevel(node) != current_effect_level_) {
+    return false;
+  }
+
+  // 4. {user} must hold that single use edge, either directly or through an
+  // implicitly folded intermediate operation (e.g. TruncateWord64ToWord32,
+  // bitwise and) that {user} can also cover.
+  const Operation& user_op = Get(user);
+  if (V8_LIKELY(base::contains(user_op.inputs(), node))) {
+    return true;
+  }
+  for (OpIndex input : user_op.inputs()) {
+    if (base::contains(Get(input).inputs(), node)) {
+      return CanCover(user, input);
+    }
+  }
+  return false;
 }
 
 bool InstructionSelector::CanCoverTrappingLoad(OpIndex user,
@@ -652,11 +630,8 @@ InstructionOperand OperandForDeopt(Isolate* isolate, OperandGenerator* g,
     const Operation& bitcast_input = g->Get(bitcast->input());
     if (const ConstantOp* cst =
             bitcast_input.TryCast<Opmask::kWord32Constant>()) {
-      if constexpr (Is64()) {
-        return g->UseImmediate64(cst->word32());
-      } else {
-        return g->UseImmediate(cst->word32());
-      }
+      DCHECK(!Is64());
+      return g->UseImmediate(cst->word32());
     } else if (Is64() && bitcast_input.Is<Opmask::kWord64Constant>()) {
       if (rep == MachineRepresentation::kWord32) {
         return g->UseImmediate(bitcast_input.Cast<ConstantOp>().word32());
@@ -1959,7 +1934,6 @@ VISIT_UNSUPPORTED_OP(Int64LessThan)
 VISIT_UNSUPPORTED_OP(Int64LessThanOrEqual)
 VISIT_UNSUPPORTED_OP(Uint64LessThan)
 VISIT_UNSUPPORTED_OP(Uint64LessThanOrEqual)
-VISIT_UNSUPPORTED_OP(BitcastWord32ToWord64)
 VISIT_UNSUPPORTED_OP(ChangeInt32ToInt64)
 VISIT_UNSUPPORTED_OP(ChangeInt64ToFloat64)
 VISIT_UNSUPPORTED_OP(ChangeUint32ToUint64)
@@ -2093,14 +2067,16 @@ IF_WASM(VISIT_UNSUPPORTED_OP, MemoryFill)
 
 IF_SIMD128(VISIT_UNSUPPORTED_OP, I32x4AddPairwise)
 IF_SIMD128(VISIT_UNSUPPORTED_OP, I32x4DotI8x16S)
+#endif  // !V8_TARGET_ARCH_ARM64
 
+#if !V8_TARGET_ARCH_ARM64 && !V8_TARGET_ARCH_LOONG64
 IF_SIMD128(VISIT_UNSUPPORTED_OP, I8x16MoveLane)
 IF_SIMD128(VISIT_UNSUPPORTED_OP, I16x8MoveLane)
 IF_SIMD128(VISIT_UNSUPPORTED_OP, I32x4MoveLane)
 IF_SIMD128(VISIT_UNSUPPORTED_OP, I64x2MoveLane)
 IF_SIMD128(VISIT_UNSUPPORTED_OP, F32x4MoveLane)
 IF_SIMD128(VISIT_UNSUPPORTED_OP, F64x2MoveLane)
-#endif  // !V8_TARGET_ARCH_ARM64
+#endif  // !V8_TARGET_ARCH_ARM64 && !V8_TARGET_ARCH_LOONG64
 
 IF_SIMD128(VISIT_UNSUPPORTED_OP, F16x8MoveLane)
 
@@ -2542,13 +2518,14 @@ void InstructionSelector::VisitTailCall(OpIndex node) {
     buffer.instruction_args.push_back(g.TempImmediate(callee->shifted_tag()));
   }
 
-  // Add an immediate operand that represents the offset to the first slot
-  // that is unused with respect to the stack pointer that has been updated
-  // for the tail call instruction. Backends that pad arguments can write the
-  // padding value at this offset from the stack.
-  const int optional_padding_offset =
+  // Add an immediate operand carrying the callee's unpadded stack parameter
+  // slot count. Backends that pad odd stack argument areas use this both to
+  // check whether a padding slot is present and to zero that slot above the
+  // parameters (and above any return address on the stack).
+  const int unpadded_stack_param_slots =
       callee->GetOffsetToFirstUnusedStackSlot() - 1;
-  buffer.instruction_args.push_back(g.TempImmediate(optional_padding_offset));
+  buffer.instruction_args.push_back(
+      g.TempImmediate(unpadded_stack_param_slots));
 
   const int first_unused_slot_offset =
       kReturnAddressStackSlotCount + stack_param_delta;
@@ -3227,8 +3204,6 @@ void InstructionSelector::VisitNode(OpIndex node) {
           return VisitTruncateInt64ToInt32(node);
         case ChangeOp::Kind::kBitcast:
           switch (multi(change.from, change.to)) {
-            case multi(Rep::Word32(), Rep::Word64()):
-              return VisitBitcastWord32ToWord64(node);
             case multi(Rep::Word32(), Rep::Float32()):
               return VisitBitcastInt32ToFloat32(node);
             case multi(Rep::Word64(), Rep::Float64()):
@@ -3836,6 +3811,7 @@ void InstructionSelector::VisitNode(OpIndex node) {
         case multi(Rep::Word32(), Rep::Tagged()):
         case multi(Rep::Word64(), Rep::Tagged()):
           if (cast.kind == TaggedBitcastOp::Kind::kSmi) {
+            DCHECK_EQ(cast.from, Rep::WordPtr());
             MarkAsRepresentation(MachineRepresentation::kTaggedSigned, node);
             return EmitIdentity(node);
           } else {
@@ -4452,10 +4428,16 @@ FrameStateDescriptor* InstructionSelector::GetFrameStateDescriptor(
       this->turboshaft_graph()->Get(node).template Cast<FrameStateOp>();
   auto* desc = GetFrameStateDescriptorInternal(instruction_zone(),
                                                this->turboshaft_graph(), state);
-  *max_unoptimized_frame_height_ =
-      std::max(*max_unoptimized_frame_height_,
-               desc->total_conservative_frame_size_in_bytes() +
-                   (desc->max_arguments() * kSystemPointerSize));
+  // Include the maximum stack size needed by each parent frame in the deopt
+  // chain, as a parent frame may have another call site with more outgoing
+  // arguments than the inlined call site leading to this frame state.
+  for (FrameStateDescriptor* iter = desc; iter != nullptr;
+       iter = iter->outer_state()) {
+    *max_unoptimized_frame_height_ =
+        std::max(*max_unoptimized_frame_height_,
+                 iter->total_conservative_frame_size_in_bytes() +
+                     (iter->max_arguments() * kSystemPointerSize));
+  }
   return desc;
 }
 

@@ -808,6 +808,12 @@ This implementation matches the [browser `LockManager`][] API.
 
 <!-- YAML
 added: v24.5.0
+changes:
+  - version: REPLACEME
+    pr-url: https://github.com/nodejs/node/pull/68619
+    description: The `callback` is always called asynchronously, in the
+                 asynchronous context of the call to `locks.request()`. The lock
+                 is now held until a thenable that it returns is settled.
 -->
 
 * `name` {string}
@@ -821,16 +827,20 @@ added: v24.5.0
     requests. **Default:** `false`.
   * `signal` {AbortSignal} that can be used to abort a
     pending (but not yet granted) lock request.
-* `callback` {Function} Invoked once the lock is granted (or immediately with
-  `null` if `ifAvailable` is `true` and the lock is unavailable). The lock is
-  released automatically when the function returns, or—if the function returns
-  a promise—when that promise settles.
+* `callback` {Function} Invoked once the lock is granted (or without waiting,
+  with `null`, if `ifAvailable` is `true` and the lock is unavailable). It is
+  never invoked before `locks.request()` returns. The lock is released
+  automatically when the function returns, or—if the function returns a promise
+  or another thenable—when that settles.
 * Returns: {Promise} Resolves once the lock has been released.
 
 A pending lock request keeps its environment alive, including the main thread.
 It stops doing so when the request is granted or canceled with `signal`. If a
 request waits for a lock held by the same environment and the holder cannot
 release it, the process can remain running indefinitely.
+
+The `callback` has the same [`AsyncLocalStorage`][] stores as the call to
+`locks.request()`, no matter which code released the lock.
 
 ```mjs
 import { locks } from 'node:worker_threads';
@@ -855,12 +865,30 @@ locks.request('my_resource', async (lock) => {
 
 <!-- YAML
 added: v24.5.0
+changes:
+  - version: REPLACEME
+    pr-url: https://github.com/nodejs/node/pull/68619
+    description: The locks of all threads are now included, and not only those
+                 of the current thread.
 -->
 
 * Returns: {Promise}
 
 Resolves with a `LockManagerSnapshot` describing the currently held and pending
-locks for the current process.
+locks for the current process, including those of other threads. It has two
+arrays:
+
+* `held` {Object\[]} The locks that are held, in the order in which they were
+  granted.
+* `pending` {Object\[]} The requests that wait for a lock, in the order in which
+  they were made.
+
+Each lock or request has these properties:
+
+* `name` {string}
+* `mode` {string} Either `'exclusive'` or `'shared'`.
+* `clientId` {string} Identifies the thread that made the request, as
+  `` `node-${process.pid}-${threadId}` ``.
 
 ```mjs
 import { locks } from 'node:worker_threads';
@@ -1059,13 +1087,17 @@ asynchronous, two-way communications channel. It can be used to transfer
 structured data, memory regions and other `MessagePort`s between different
 [`Worker`][]s.
 
-This implementation matches [browser `MessagePort`][]s.
+This implementation is similar to [browser `MessagePort`][]s, but emits a
+Node.js-specific [`'close'` event][].
 
 ### Event: `'close'`
 
 <!-- YAML
 added: v10.5.0
+deprecated: v27.0.0-alpha.0.5.0
 -->
+
+> Stability: 0 - Deprecated. See [DEP0217][].
 
 The `'close'` event is emitted once either side of the channel has been
 disconnected.
@@ -1980,9 +2012,7 @@ w.on('online', async () => {
 ### `worker.startHeapProfile([options])`
 
 <!-- YAML
-added:
-  - v24.9.0
-  - v22.20.0
+added: v24.9.0
 -->
 
 * `options` {Object}
@@ -2225,6 +2255,7 @@ thread. If the preload script unconditionally launches a worker thread, every
 thread spawned will spawn another until the application crashes.
 
 [Addons worker support]: addons.md#worker-support
+[DEP0217]: deprecations.md#DEP0217
 [ECMAScript module loader]: esm.md#data-imports
 [HTML structured clone algorithm]: https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm
 [LockManager]: #class-lockmanager
@@ -2235,6 +2266,7 @@ thread spawned will spawn another until the application crashes.
 [`'online'` event]: #event-online
 [`--max-old-space-size`]: cli.md#--max-old-space-sizesize-in-mib
 [`--max-semi-space-size`]: cli.md#--max-semi-space-sizesize-in-mib
+[`AsyncLocalStorage`]: async_context.md#class-asynclocalstorage
 [`AsyncResource`]: async_hooks.md#class-asyncresource
 [`Buffer.allocUnsafe()`]: buffer.md#static-method-bufferallocunsafesize-alignment
 [`ERR_MISSING_MESSAGE_PORT_IN_TRANSFER_LIST`]: errors.md#err_missing_message_port_in_transfer_list

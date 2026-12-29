@@ -16,9 +16,8 @@ NPM="$DEPS_DIR/npm/bin/npm-cli.js"
 # shellcheck disable=SC1091
 . "$BASE_DIR/tools/dep_updaters/utils.sh"
 
+CURRENT_VERSION=$("$NODE" -p "require(process.argv[1]).version" "$DEPS_DIR/amaro/package.json")
 NEW_VERSION=$("$NODE" "$NPM" view amaro dist-tags.latest)
-
-CURRENT_VERSION=$("$NODE" -p "require('./deps/amaro/package.json').version")
 
 # This function exit with 0 if new version and current version are the same
 compare_dependency_version "amaro" "$NEW_VERSION" "$CURRENT_VERSION"
@@ -29,7 +28,7 @@ WORKSPACE=$(mktemp -d 2> /dev/null || mktemp -d -t 'tmp')
 
 cleanup () {
   EXIT_CODE=$?
-  [ -d "$WORKSPACE" ] && rm -rf "$WORKSPACE"
+  rm -rf "$WORKSPACE"
   exit $EXIT_CODE
 }
 
@@ -37,17 +36,17 @@ trap cleanup INT TERM EXIT
 
 echo "Fetching amaro source archive..."
 
-AMARO_TGZ=$WORKSPACE/$(cd "$WORKSPACE" && "$NODE" "$NPM" pack "amaro@$NEW_VERSION")
+AMARO_TGZ="$WORKSPACE/$(cd "$WORKSPACE" && "$NODE" "$NPM" pack "amaro@$NEW_VERSION")"
 
 # npm pack already verifies the integrity; logging the shasum in case it needs to be manually verified later.
 log_and_verify_sha256sum "amaro" "$AMARO_TGZ"
 
 tar -C "$WORKSPACE" -xzf "$AMARO_TGZ" --exclude='package/node_modules/*'
+STAGING_DIR="$(find "$WORKSPACE" -mindepth 1 -maxdepth 1 -type d -print -quit)"
 
-rm -rf "$DEPS_DIR/amaro"
-mv "$WORKSPACE/package" "$DEPS_DIR/amaro"
+replace_dir "$DEPS_DIR/amaro" "$STAGING_DIR"
 
-# update version information in src/undici_version.h
+# update version information in src/amaro_version.h
 cat > "$BASE_DIR/src/amaro_version.h" <<EOF
 // This is an auto generated file, please do not edit.
 // Refer to tools/dep_updaters/update-amaro.sh
@@ -56,14 +55,6 @@ cat > "$BASE_DIR/src/amaro_version.h" <<EOF
 #define AMARO_VERSION "$NEW_VERSION"
 #endif  // SRC_AMARO_VERSION_H_
 EOF
-
-echo "All done!"
-echo ""
-echo "Please git add amaro, commit the new version:"
-echo ""
-echo "$ git add -A deps/amaro"
-echo "$ git commit -m \"deps: update amaro to $NEW_VERSION\""
-echo ""
 
 # Update the version number on maintaining-dependencies.md
 # and print the new version as the last line of the script as we need

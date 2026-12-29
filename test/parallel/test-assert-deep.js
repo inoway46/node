@@ -128,6 +128,35 @@ test('deepEqual', () => {
 test('loose deepEqual', () => {
   assertOnlyDeepEqual([null, undefined, undefined], [null, undefined, null]);
   assertNotDeepOrStrict([null, undefined, undefined, 1], [null, undefined, null, 2]);
+  assertNotDeepOrStrict([42], [null]);
+  assertNotDeepOrStrict(['x'], [null]);
+  assertNotDeepOrStrict([false], [null]);
+  assertNotDeepOrStrict([0], [null]);
+  assertNotDeepOrStrict([''], [null]);
+  assertNotDeepOrStrict([NaN], [null]);
+  assertNotDeepOrStrict([Symbol()], [null]);
+  assertNotDeepOrStrict([{ a: 1 }], [null]);
+  assertNotDeepOrStrict([1, 2], [1, null]);
+  assertNotDeepOrStrict({ a: [1, 2] }, { a: [1, null] });
+  assertNotDeepOrStrict(new Set([[42]]), new Set([[null]]));
+  assertNotDeepOrStrict(new Array(3), [null, null, null]);
+  const circular = [];
+  circular.push(circular);
+  assertNotDeepOrStrict(circular, [null]);
+  assert.notDeepEqual([42], [null]);
+  assert.notDeepEqual([null], [42]);
+  /* eslint-disable no-sparse-arrays */
+  assertOnlyDeepEqual([, undefined], [, null]);
+  assertOnlyDeepEqual([undefined, , 1], [null, , 1]);
+  assertNotDeepOrStrict([,], [null]);
+  assertNotDeepOrStrict([, 1], [null, 1]);
+  assertNotDeepOrStrict([, 1, 2], [null, , 2]);
+  assertNotDeepOrStrict([1, , 3], [1, null, , ]);
+  assert.notDeepEqual([,], [null]);
+  assert.notDeepEqual([null], [,]);
+  assert.notDeepEqual([, 1, 2], [null, , 2]);
+  assert.notDeepEqual([null, , 2], [, 1, 2]);
+  /* eslint-enable no-sparse-arrays */
 });
 
 test('date', () => {
@@ -282,6 +311,25 @@ test('es6 Maps and Sets', () => {
   // set must report inequality, not throw on `member.constructor`.
   assertNotDeepOrStrict(new Set([null, {}, {}]), new Set([{}, {}, {}]));
   assertNotDeepOrStrict(new Set([undefined, {}, {}]), new Set([{}, {}, {}]));
+
+  {
+    const x = { k: 1 };
+    const a = new Set([x, undefined]);
+    const b = new Set([x, { k: 1 }]);
+
+    assert.strictEqual(util.isDeepStrictEqual(a, b), false);
+    assert.strictEqual(util.isDeepStrictEqual(b, a), false);
+    assert.throws(() => assert.deepStrictEqual(a, b), { code: 'ERR_ASSERTION' });
+
+    // Reversing the insertion order of a must not change the result.
+    assertNotDeepOrStrict(new Set([undefined, x]), b);
+    // Once x matches by identity, the remaining objects are deeply equal.
+    assertDeepAndStrictEqual(new Set([x, { k: 1 }]), b);
+    // Both sets contain an actual undefined entry.
+    assertDeepAndStrictEqual(a, new Set([{ k: 1 }, undefined]));
+    // Loose equality must not match null against an exhausted iterator.
+    assert.notDeepEqual(new Set([x, null]), b);
+  }
 
   {
     const a = [ 1, 2 ];

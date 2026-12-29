@@ -1505,6 +1505,15 @@ added:
 
 Enable exposition of [EventSource Web API][] on the global scope.
 
+### `--experimental-fileapi`
+
+<!-- YAML
+added: REPLACEME
+-->
+
+Enable exposition of the [File API][] globals `FileReader`, `FileReaderSync`,
+and `ProgressEvent` on the global scope.
+
 ### `--experimental-import-meta-resolve`
 
 <!-- YAML
@@ -1537,6 +1546,16 @@ added:
 > Stability: 1.1 - Active Development
 
 Enable experimental support for inspector network resources.
+
+### `--experimental-json5`
+
+<!-- YAML
+added: REPLACEME
+-->
+
+> Stability: 1.0 - Early development
+
+Enable the experimental [`node:formats/json5`][] module.
 
 ### `--experimental-jsonc`
 
@@ -1720,6 +1739,23 @@ Enable module mocking in the test runner.
 
 This feature requires `--allow-worker` if used with the [Permission Model][].
 
+### `--experimental-test-repeat`
+
+<!-- YAML
+added: v27.0.0-alpha.0.5.0
+-->
+
+> Stability: 1.0 - Early development
+
+The total number of times to execute each selected test, including the first
+execution. The value must be an integer between `1` and `4294967295`. The
+default is `1`. Test and suite `repeat` options take precedence over this
+value. See the documentation on [repeating tests][] for more details.
+
+A value greater than `1` cannot be used with `--test-update-snapshots`. Snapshot
+update mode executes every test once, so run the tests again without
+`--test-update-snapshots` to check them across repetitions.
+
 ### `--experimental-test-tag-filter='<expr>'`
 
 <!-- YAML
@@ -1744,6 +1780,16 @@ with AND, so a test must satisfy every expression to run.
 
 A malformed expression causes the test runner to exit with a non-zero status
 before running any tests.
+
+### `--experimental-toml`
+
+<!-- YAML
+added: REPLACEME
+-->
+
+> Stability: 1.0 - Early development
+
+Enable the experimental [`node:formats/toml`][] module.
 
 ### `--experimental-vm-modules`
 
@@ -2381,11 +2427,13 @@ This flag is only available in builds with FFI support.
 
 <!-- YAML
 added: v21.2.0
+changes:
+  - version: REPLACEME
+    pr-url: https://github.com/nodejs/node/pull/68555
+    description: This API is no longer experimental.
 -->
 
-> Stability: 1 - Experimental
-
-Disable exposition of [Navigator API][] on the global scope.
+Alias for `--no-global-navigator`.
 
 ### `--no-experimental-import-text`
 
@@ -2482,6 +2530,14 @@ added: v9.0.0
 
 Disables runtime checks for `async_hooks`. These will still be enabled
 dynamically when `async_hooks` is enabled.
+
+### `--no-global-navigator`
+
+<!-- YAML
+added: REPLACEME
+-->
+
+Disable exposition of [Navigator API][] on the global scope.
 
 ### `--no-global-search-paths`
 
@@ -3630,6 +3686,7 @@ changes:
 -->
 
 Regenerates the snapshot files used by the test runner for [snapshot testing][].
+It cannot be used with an `--experimental-test-repeat` value greater than `1`.
 
 ### `--throw-deprecation`
 
@@ -4453,8 +4510,10 @@ one is included in the list below.
 * `--experimental-detect-module`
 * `--experimental-dtls`
 * `--experimental-eventsource`
+* `--experimental-fileapi`
 * `--experimental-import-meta-resolve`
 * `--experimental-json-modules`
+* `--experimental-json5`
 * `--experimental-jsonc`
 * `--experimental-logger`
 * `--experimental-modules`
@@ -4468,6 +4527,7 @@ one is included in the list below.
 * `--experimental-stream-iter`
 * `--experimental-strip-private-modules`
 * `--experimental-test-isolation`
+* `--experimental-toml`
 * `--experimental-top-level-await`
 * `--experimental-vm-modules`
 * `--experimental-wasi-unstable-preview1`
@@ -4509,6 +4569,7 @@ one is included in the list below.
 * `--no-experimental-webstorage`
 * `--no-extra-info-on-fatal-exception`
 * `--no-force-async-hooks-checks`
+* `--no-global-navigator`
 * `--no-global-search-paths`
 * `--no-network-family-autoselection`
 * `--no-strip-types`
@@ -5069,6 +5130,7 @@ node --stack-trace-limit=12 -p -e "Error.stackTraceLimit" # prints 12
 [EventSource Web API]: https://html.spec.whatwg.org/multipage/server-sent-events.html#server-sent-events
 [ExperimentalWarning: `vm.measureMemory` is an experimental feature]: vm.md#vmmeasurememoryoptions
 [FIPS mode]: crypto.md#fips-mode
+[File API]: https://w3c.github.io/FileAPI/
 [File System Permissions]: permissions.md#file-system-permissions
 [Loading ECMAScript modules using `require()`]: modules.md#loading-ecmascript-modules-using-require
 [Module resolution and loading]: packages.md#module-resolution-and-loading
@@ -5151,7 +5213,9 @@ node --stack-trace-limit=12 -p -e "Error.stackTraceLimit" # prints 12
 [`module.setSourceMapsSupport()`]: module.md#modulesetsourcemapssupportenabled-options
 [`net.getDefaultAutoSelectFamilyAttemptTimeout()`]: net.md#netgetdefaultautoselectfamilyattempttimeout
 [`node:ffi`]: ffi.md
+[`node:formats/json5`]: formats.md#json5
 [`node:formats/jsonc`]: formats.md#jsonc
+[`node:formats/toml`]: formats.md#toml
 [`node:formats/yaml`]: formats.md#yaml
 [`node:logger`]: logger.md
 [`node:stream/iter`]: stream_iter.md
@@ -5187,6 +5251,7 @@ node --stack-trace-limit=12 -p -e "Error.stackTraceLimit" # prints 12
 [module compile cache]: module.md#module-compile-cache
 [randomizing tests execution order]: test.md#randomizing-tests-execution-order
 [remote code execution]: https://www.owasp.org/index.php/Code_Injection
+[repeating tests]: test.md#repeating-tests
 [running tests from the command line]: test.md#running-tests-from-the-command-line
 [scavenge garbage collector]: https://v8.dev/blog/orinoco-parallel-scavenger
 [security warning]: #warning-binding-inspector-to-a-public-ipport-combination-is-insecure

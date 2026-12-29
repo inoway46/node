@@ -343,6 +343,14 @@ class Http3ApplicationImpl final : public Session::Application {
       Debug(&session(),
             "HTTP/3 application failed to read stream data: %s",
             nghttp3_strerror(nread));
+      // JavaScript run from an nghttp3 callback can destroy the session
+      // (deferred); the callbacks that follow then fail. That is not a
+      // protocol error and must not replace the error the pending
+      // CONNECTION_CLOSE was chosen with.
+      if (!session().is_destroyed()) {
+        session().SetApplicationError(
+            nghttp3_err_infer_quic_app_error_code(nread));
+      }
       return false;
     }
 
@@ -365,7 +373,13 @@ class Http3ApplicationImpl final : public Session::Application {
     return true;
   }
 
+  // conn_ is null from EarlyDataRejected() until Start() recreates it at
+  // 1-RTT. JavaScript runs inside that window (stream close callbacks,
+  // the early-data-rejected event), so every entry point it can reach must
+  // tolerate a missing connection instead of passing null to nghttp3.
+
   bool AcknowledgeStreamData(stream_id id, size_t datalen) override {
+    if (!conn_) return true;
     Debug(&session(),
           "HTTP/3 application received acknowledgement for %zu bytes of data "
           "on stream %" PRIi64,
@@ -377,16 +391,17 @@ class Http3ApplicationImpl final : public Session::Application {
   bool stream_fin_managed_by_application() const override { return true; }
 
   void StreamWriteShut(stream_id id) override {
+    if (!conn_) return;
     nghttp3_conn_shutdown_stream_write(*this, id);
   }
 
   void BlockStream(stream_id id) override {
-    nghttp3_conn_block_stream(*this, id);
+    if (conn_) nghttp3_conn_block_stream(*this, id);
     Application::BlockStream(id);
   }
 
   void ResumeStream(stream_id id) override {
-    nghttp3_conn_resume_stream(*this, id);
+    if (conn_) nghttp3_conn_resume_stream(*this, id);
     Application::ResumeStream(id);
   }
 
@@ -401,6 +416,9 @@ class Http3ApplicationImpl final : public Session::Application {
           "HTTP/3 application extending max stream data to %" PRIu64,
           max_data);
     stream->UpdateWriteDesiredSize();  // the stream might be blocked on js side
+    // UpdateWriteDesiredSize() can emit drain; JavaScript run from there may
+    // destroy the stream (the caller keeps the object alive).
+    if (stream->is_destroyed() || !conn_) return;
     nghttp3_conn_unblock_stream(*this, stream->id());
   }
 
@@ -534,6 +552,7 @@ class Http3ApplicationImpl final : public Session::Application {
     Debug(&session(),
           "HTTP/3 application resetting stream %" PRIi64,
           stream->id());
+    if (!conn_) return stream->ReceiveStreamReset(final_size, std::move(error));
     int rv = nghttp3_conn_shutdown_stream_read(*this, stream->id());
     if (rv == 0) {
       stream->ReceiveStreamReset(final_size, std::move(error));
@@ -580,6 +599,7 @@ class Http3ApplicationImpl final : public Session::Application {
                    const Local<Array>& headers,
                    HeadersFlags flags = HeadersFlags::NONE) override {
     if (kind == HeadersKind::HINTS && !session().is_server()) return false;
+    if (!conn_ && !stream.is_pending()) return false;
 
     if (stream.is_pending()) {
       Debug(&session(), "Enqueuing headers for pending HTTP/3 stream");
@@ -605,6 +625,7 @@ class Http3ApplicationImpl final : public Session::Application {
   void SetStreamPriority(const Stream& stream,
                          StreamPriority priority,
                          StreamPriorityFlags flags) override {
+    if (!conn_) return;
     nghttp3_pri pri;
     pri.inc = (flags == StreamPriorityFlags::INCREMENTAL) ? 1 : 0;
     switch (priority) {
@@ -635,7 +656,7 @@ class Http3ApplicationImpl final : public Session::Application {
     // side, where it reflects the peer's requested priority (e.g., from
     // PRIORITY_UPDATE frames). Client-side priority is tracked by the
     // Stream itself and returned directly from GetPriority in streams.cc.
-    if (!session().is_server()) {
+    if (!session().is_server() || !conn_) {
       return {stream.priority(), stream.priority_flags()};
     }
     nghttp3_pri pri;
@@ -1148,10 +1169,20 @@ class Http3ApplicationImpl final : public Session::Application {
   // ORIGIN frame support (RFC 9412).
   // origin_payload_ holds the serialized ORIGIN frame payload for sending.
   // origin_vec_ points into origin_payload_ for nghttp3_settings.origin_list.
-  // received_origins_ accumulates origins from received ORIGIN frames.
+  // received_origins_ accumulates origins from a received ORIGIN frame,
+  // and received_origins_bytes_ their combined size in bytes (the
+  // byte limit, separate from the entry-count limit).
+  //
+  // An ORIGIN frame has no length limit, and nghttp3 hands each entry to
+  // on_receive_origin as it is parsed, so the limits on what we keep are
+  // ours to enforce. Entries past either limit are dropped: ORIGIN is
+  // advisory (RFC 9412), so a truncated list is safe.
+  static constexpr size_t kMaxReceivedOrigins = 256;
+  static constexpr size_t kMaxReceivedOriginsBytes = 64 * 1024;
   std::vector<uint8_t> origin_payload_;
   nghttp3_vec origin_vec_{nullptr, 0};
   std::vector<std::string> received_origins_;
+  size_t received_origins_bytes_ = 0;
 
   // ==========================================================================
   // Static callbacks
@@ -1514,17 +1545,25 @@ class Http3ApplicationImpl final : public Session::Application {
                                size_t originlen,
                                void* conn_user_data) {
     NGHTTP3_CALLBACK_SCOPE(app);
+    // Nothing would receive them, so don't keep them.
+    if (!app.session().wants_origins()) return NGTCP2_SUCCESS;
+    if (app.received_origins_.size() >= kMaxReceivedOrigins ||
+        originlen > kMaxReceivedOriginsBytes - app.received_origins_bytes_) {
+      Debug(&app.session(), "Dropping ORIGIN entry past the limit");
+      return NGTCP2_SUCCESS;
+    }
     app.received_origins_.emplace_back(reinterpret_cast<const char*>(origin),
                                        originlen);
+    app.received_origins_bytes_ += originlen;
     return NGTCP2_SUCCESS;
   }
 
   static int on_end_origin(nghttp3_conn* conn, void* conn_user_data) {
     NGHTTP3_CALLBACK_SCOPE(app);
-    if (!app.received_origins_.empty()) {
-      app.session().EmitOrigins(std::move(app.received_origins_));
-      app.received_origins_.clear();
-    }
+    std::vector<std::string> origins = std::move(app.received_origins_);
+    app.received_origins_.clear();
+    app.received_origins_bytes_ = 0;
+    if (!origins.empty()) app.session().EmitOrigins(std::move(origins));
     return NGTCP2_SUCCESS;
   }
 

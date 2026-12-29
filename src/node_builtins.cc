@@ -180,7 +180,9 @@ BuiltinLoader::BuiltinCategories BuiltinLoader::GetBuiltinCategories() const {
       "bench/reporters",  // Experimental.
       "dtls",             // Experimental.
       "ffi",              // Experimental.
+      "formats/json5",    // Experimental.
       "formats/jsonc",    // Experimental.
+      "formats/toml",     // Experimental.
       "formats/yaml",     // Experimental.
       "logger",           // Experimental.
       "quic",             // Experimental.
@@ -194,6 +196,9 @@ BuiltinLoader::BuiltinCategories BuiltinLoader::GetBuiltinCategories() const {
       "internal/webstorage",  // Experimental.
       "internal/inspector/webstorage",
 #endif
+#if !HAVE_TOML
+      "internal/formats/toml",
+#endif  // !HAVE_TOML
       "internal/test/binding",
       "internal/v8_prof_polyfill",
   };
@@ -332,10 +337,9 @@ MaybeLocal<Data> BuiltinLoader::LookupAndCompile(
     // `CompileFunction()` call below, because this function may recurse if
     // there is a syntax error during bootstrap (because the fatal exception
     // handler is invoked, which may load built-in modules).
-    RwLock::ScopedLock lock(code_cache_->mutex);
+    RwLock::ScopedReadLock lock(code_cache_->mutex);
     auto cache_it = code_cache_->map.find(builtin_source->id);
     if (cache_it != code_cache_->map.end()) {
-      // Transfer ownership to ScriptCompiler::Source later.
       cached_data = cache_it->second;
     }
   }

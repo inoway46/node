@@ -722,6 +722,7 @@ class TypedFrame : public CommonFrame {
  protected:
   inline explicit TypedFrame(StackFrameIteratorBase* iterator);
 #if V8_ENABLE_WEBASSEMBLY
+  void ComputeCallerState(State* state) const override;
   void UnwindWasmReturnFromSegment(State* state) const;
 #endif
 };
@@ -991,8 +992,8 @@ class ApiCallbackExitFrame : public ExitFrame {
 
   // In case function slot contains FunctionTemplateInfo, instantiate the
   // function, stores it in the function slot and returns JSFunction handle.
-  // Returns an empty handle if allow_allocation is kNever and instantiation
-  // would be required.
+  // Returns an empty handle if instantiation would be required and either
+  // allow_allocation is false or interrupt-handler side effects are disallowed.
   DirectHandle<JSFunction> GetFunction(
       AllowAllocation allow_allocation = AllowAllocation{true}) const;
 
@@ -1431,8 +1432,6 @@ class WasmFrame : public TypedFrame {
 
  protected:
   inline explicit WasmFrame(StackFrameIteratorBase* iterator);
-
-  void ComputeCallerState(State* state) const override;
 
  private:
   friend class StackFrameIteratorBase;
@@ -1969,6 +1968,7 @@ class StackFrameIteratorForProfiler : public StackFrameIteratorBase {
   bool IsValidStackAddress(Address addr) const {
     return low_bound_ <= addr && addr <= high_bound_;
   }
+  bool IsValidFramePointer(Address fp) const;
   bool IsValidState(const StackFrame::State& frame) const;
   bool HasValidExitIfEntryFrame(const StackFrame* frame) const;
   bool IsValidExitFrame(Address fp) const;

@@ -342,7 +342,7 @@ ifeq ($(TRACE_PROCESSOR_SHELL_PATH),tools/perfetto/trace_processor_shell)
 ifneq ($(filter ppc64le s390x,$(ARCHTYPE)),)
 TRACE_PROCESSOR_SHELL_DEPS = tools/perfetto/trace_processor_shell.json
 else
-TRACE_PROCESSOR_SHELL_DEPS = deps/perfetto/VERSION
+TRACE_PROCESSOR_SHELL_DEPS = deps/perfetto/VERSION tools/perfetto/SHASUMS256.txt
 endif
 endif
 
@@ -738,7 +738,7 @@ test-wpt-report: ## Run the Web Platform Tests and generate a report.
 	'$(NODE)' "$$PWD/tools/merge-wpt-reports.mjs"
 
 .PHONY: test-internet
-test-internet: all ## Run internet tests.
+test-internet: all $(TRACE_PROCESSOR_SHELL_PATH) ## Run internet tests.
 	$(PYTHON) tools/test.py $(PARALLEL_ARGS) internet
 
 .PHONY: test-tick-processor

@@ -905,10 +905,14 @@ changes:
     description: Negative numeric times are no longer replaced with the
                  current time, and instead represent times before the Unix
                  epoch.
+  - version: v27.0.0-alpha.0.5.0
+    pr-url: https://github.com/nodejs/node/pull/68377
+    description: The `atime` and `mtime` arguments can be
+                 `fs.constants.UTIME_NOW` and `fs.constants.UTIME_OMIT`.
 -->
 
-* `atime` {number|string|Date}
-* `mtime` {number|string|Date}
+* `atime` {number|string|Date|symbol}
+* `mtime` {number|string|Date|symbol}
 * Returns: {Promise}
 
 Change the file system timestamps of the object referenced by the {FileHandle}
@@ -1554,11 +1558,15 @@ changes:
     description: Negative numeric times are no longer replaced with the
                  current time, and instead represent times before the Unix
                  epoch.
+  - version: v27.0.0-alpha.0.5.0
+    pr-url: https://github.com/nodejs/node/pull/68377
+    description: The `atime` and `mtime` arguments can be
+                 `fs.constants.UTIME_NOW` and `fs.constants.UTIME_OMIT`.
 -->
 
 * `path` {string|Buffer|URL}
-* `atime` {number|string|Date}
-* `mtime` {number|string|Date}
+* `atime` {number|string|Date|symbol}
+* `mtime` {number|string|Date|symbol}
 * Returns: {Promise}  Fulfills with `undefined` upon success.
 
 Changes the access and modification times of a file in the same way as
@@ -2300,11 +2308,15 @@ changes:
     description: Negative numeric times are no longer replaced with the
                  current time, and instead represent times before the Unix
                  epoch.
+  - version: v27.0.0-alpha.0.5.0
+    pr-url: https://github.com/nodejs/node/pull/68377
+    description: The `atime` and `mtime` arguments can be
+                 `fs.constants.UTIME_NOW` and `fs.constants.UTIME_OMIT`.
 -->
 
 * `path` {string|Buffer|URL}
-* `atime` {number|string|Date}
-* `mtime` {number|string|Date}
+* `atime` {number|string|Date|symbol}
+* `mtime` {number|string|Date|symbol}
 * Returns: {Promise} Fulfills with `undefined` upon success.
 
 Change the file system timestamps of the object referenced by `path`.
@@ -2314,6 +2326,9 @@ The `atime` and `mtime` arguments follow these rules:
 * Values can be either numbers representing Unix epoch time, `Date`s, or a
   numeric string like `'123456789.0'`. Negative values represent times before
   the Unix epoch.
+* A value can also be one of the [file timestamp constants][]:
+  `fs.constants.UTIME_NOW` sets the timestamp to the current time and
+  `fs.constants.UTIME_OMIT` leaves the timestamp unchanged.
 * If the value can not be converted to a number, or is `NaN`, `Infinity`, or
   `-Infinity`, an `Error` will be thrown.
 
@@ -3711,6 +3726,10 @@ changes:
     description: Negative numeric times are no longer replaced with the
                  current time, and instead represent times before the Unix
                  epoch.
+  - version: v27.0.0-alpha.0.5.0
+    pr-url: https://github.com/nodejs/node/pull/68377
+    description: The `atime` and `mtime` arguments can be
+                 `fs.constants.UTIME_NOW` and `fs.constants.UTIME_OMIT`.
   - version: v18.0.0
     pr-url: https://github.com/nodejs/node/pull/41678
     description: Passing an invalid callback to the `callback` argument
@@ -3731,8 +3750,8 @@ changes:
 -->
 
 * `fd` {integer}
-* `atime` {number|string|Date}
-* `mtime` {number|string|Date}
+* `atime` {number|string|Date|symbol}
+* `mtime` {number|string|Date|symbol}
 * `callback` {Function}
   * `err` {Error}
 
@@ -3900,6 +3919,10 @@ changes:
     description: Negative numeric times are no longer replaced with the
                  current time, and instead represent times before the Unix
                  epoch.
+  - version: v27.0.0-alpha.0.5.0
+    pr-url: https://github.com/nodejs/node/pull/68377
+    description: The `atime` and `mtime` arguments can be
+                 `fs.constants.UTIME_NOW` and `fs.constants.UTIME_OMIT`.
   - version: v18.0.0
     pr-url: https://github.com/nodejs/node/pull/41678
     description: Passing an invalid callback to the `callback` argument
@@ -3908,8 +3931,8 @@ changes:
 -->
 
 * `path` {string|Buffer|URL}
-* `atime` {number|string|Date}
-* `mtime` {number|string|Date}
+* `atime` {number|string|Date|symbol}
+* `mtime` {number|string|Date|symbol}
 * `callback` {Function}
   * `err` {Error}
 
@@ -5440,6 +5463,10 @@ changes:
     description: Negative numeric times are no longer replaced with the
                  current time, and instead represent times before the Unix
                  epoch.
+  - version: v27.0.0-alpha.0.5.0
+    pr-url: https://github.com/nodejs/node/pull/68377
+    description: The `atime` and `mtime` arguments can be
+                 `fs.constants.UTIME_NOW` and `fs.constants.UTIME_OMIT`.
   - version: v18.0.0
     pr-url: https://github.com/nodejs/node/pull/41678
     description: Passing an invalid callback to the `callback` argument
@@ -5468,8 +5495,8 @@ changes:
 -->
 
 * `path` {string|Buffer|URL}
-* `atime` {number|string|Date}
-* `mtime` {number|string|Date}
+* `atime` {number|string|Date|symbol}
+* `mtime` {number|string|Date|symbol}
 * `callback` {Function}
   * `err` {Error}
 
@@ -5480,6 +5507,9 @@ The `atime` and `mtime` arguments follow these rules:
 * Values can be either numbers representing Unix epoch time in seconds,
   `Date`s, or a numeric string like `'123456789.0'`. Negative values represent
   times before the Unix epoch.
+* A value can also be one of the [file timestamp constants][]:
+  `fs.constants.UTIME_NOW` sets the timestamp to the current time and
+  `fs.constants.UTIME_OMIT` leaves the timestamp unchanged.
 * If the value can not be converted to a number, or is `NaN`, `Infinity`, or
   `-Infinity`, an `Error` will be thrown.
 
@@ -6467,6 +6497,10 @@ changes:
     description: Negative numeric times are no longer replaced with the
                  current time, and instead represent times before the Unix
                  epoch.
+  - version: v27.0.0-alpha.0.5.0
+    pr-url: https://github.com/nodejs/node/pull/68377
+    description: The `atime` and `mtime` arguments can be
+                 `fs.constants.UTIME_NOW` and `fs.constants.UTIME_OMIT`.
   - version: v4.1.0
     pr-url: https://github.com/nodejs/node/pull/2387
     description: Numeric strings, `NaN`, and `Infinity` are now allowed
@@ -6474,8 +6508,8 @@ changes:
 -->
 
 * `fd` {integer}
-* `atime` {number|string|Date}
-* `mtime` {number|string|Date}
+* `atime` {number|string|Date|symbol}
+* `mtime` {number|string|Date|symbol}
 
 Synchronous version of [`fs.futimes()`][]. Returns `undefined`.
 
@@ -6592,11 +6626,15 @@ changes:
     description: Negative numeric times are no longer replaced with the
                  current time, and instead represent times before the Unix
                  epoch.
+  - version: v27.0.0-alpha.0.5.0
+    pr-url: https://github.com/nodejs/node/pull/68377
+    description: The `atime` and `mtime` arguments can be
+                 `fs.constants.UTIME_NOW` and `fs.constants.UTIME_OMIT`.
 -->
 
 * `path` {string|Buffer|URL}
-* `atime` {number|string|Date}
-* `mtime` {number|string|Date}
+* `atime` {number|string|Date|symbol}
+* `mtime` {number|string|Date|symbol}
 
 Change the file system timestamps of the symbolic link referenced by `path`.
 Returns `undefined`, or throws an exception when parameters are incorrect or
@@ -7329,6 +7367,10 @@ changes:
     description: Negative numeric times are no longer replaced with the
                  current time, and instead represent times before the Unix
                  epoch.
+  - version: v27.0.0-alpha.0.5.0
+    pr-url: https://github.com/nodejs/node/pull/68377
+    description: The `atime` and `mtime` arguments can be
+                 `fs.constants.UTIME_NOW` and `fs.constants.UTIME_OMIT`.
   - version: v8.0.0
     pr-url: https://github.com/nodejs/node/pull/11919
     description: "`NaN`, `Infinity`, and `-Infinity` are no longer valid time
@@ -7344,8 +7386,8 @@ changes:
 -->
 
 * `path` {string|Buffer|URL}
-* `atime` {number|string|Date}
-* `mtime` {number|string|Date}
+* `atime` {number|string|Date|symbol}
+* `mtime` {number|string|Date|symbol}
 * Returns: `undefined`.
 
 For detailed information, see the documentation of the asynchronous version of
@@ -9114,6 +9156,41 @@ The following constants are meant for use with [`fs.copyFile()`][].
 
 The definitions are also available on Windows.
 
+##### File timestamp constants
+
+<!-- YAML
+added: v27.0.0-alpha.0.5.0
+-->
+
+The following constants are meant for use as the `atime` and `mtime` arguments
+of [`fs.utimes()`][], [`fs.futimes()`][], [`fs.lutimes()`][], and their
+synchronous and promise-based equivalents.
+
+<table>
+  <tr>
+    <th>Constant</th>
+    <th>Description</th>
+  </tr>
+  <tr>
+    <td><code>UTIME_NOW</code></td>
+    <td>Set the timestamp to the current time.</td>
+  </tr>
+  <tr>
+    <td><code>UTIME_OMIT</code></td>
+    <td>Leave the timestamp unchanged.</td>
+  </tr>
+</table>
+
+```mjs
+import { utimes, constants } from 'node:fs/promises';
+
+// Set the modification time to the current time and leave the access time
+// unchanged.
+await utimes('/path/to/my/file', constants.UTIME_OMIT, constants.UTIME_NOW);
+```
+
+They are available on Windows.
+
 ##### File open constants
 
 The following constants are meant for use with `fs.open()`.
@@ -9859,6 +9936,7 @@ the file contents.
 [FS constants]: #fs-constants
 [File access constants]: #file-access-constants
 [File modes]: #file-modes
+[File timestamp constants]: #file-timestamp-constants
 [Glob patterns]: #glob-patterns
 [MDN-Date]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date
 [MDN-Number]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Data_structures#number_type

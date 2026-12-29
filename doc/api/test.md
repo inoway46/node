@@ -170,6 +170,130 @@ cause the test run to fail.
 node --test-rerun-failures /path/to/state/file
 ```
 
+A [repeated test][repeating tests] is rerun as a group. If any execution of the
+group failed, every execution runs again on the next invocation, using the
+repeat count configured for that invocation, together with all of their
+subtests. A group whose executions all passed is reported as a single passing
+test, like a test that ran once, even if the configured repeat count has changed
+since. Start a fresh run to apply a new repeat count to groups that already
+passed.
+
+## Repeating tests
+
+<!-- YAML
+added: v27.0.0-alpha.0.5.0
+-->
+
+> Stability: 1.0 - Early development
+
+A test can be executed several times without duplicating its code. This helps
+find intermittent failures, apply repeated work to a shared resource such as a
+server, and find failures caused by accumulated state. Repetition provides
+evidence under the tested conditions; it does not prove that a test cannot fail.
+
+Repeating a test is not the same as retrying it. A retry runs a failed test
+again until it passes, which hides intermittent failures. A repeated test runs
+every execution regardless of earlier results, and any failed execution fails
+the run. To run only the tests that failed in a previous invocation, see
+[rerunning failed tests][].
+
+The repeat count is the total number of executions, including the first one.
+It can be set with the `repeat` option of `test()`, `it()`, `suite()`,
+`describe()`, their shorthands, and [`context.test()`][]. A default for every
+test can be set with [`--experimental-test-repeat`][] or the `repeat` option of [`run()`][].
+The count must be an integer between `1` and `4294967295`.
+
+```bash
+node --test --test-name-pattern='serves requests' --experimental-test-repeat=1000 server.test.js
+```
+
+The count for a test is resolved in the following order: the test's own
+`repeat` option, the `repeat` option of the nearest enclosing suite, the root
+value from the command line or `run()`, and finally `1`. A suite does not repeat
+itself; its `repeat` option only provides the default for the tests it contains.
+Inherited values replace each other rather than multiply, and `repeat: 1` opts a
+test out of an inherited count. The body of a test ends the inherited scope:
+subtests created while a test runs use `1` unless they set their own `repeat`
+option or are declared in a suite that does.
+
+Each execution is an ordinary sibling test under the same parent:
+
+* The parent's concurrency limit applies to executions and ordinary siblings
+  alike. A test's own `concurrency` option only applies to its subtests.
+* The parent's `before()` and `after()` hooks run once. `beforeEach()` and
+  `afterEach()` hooks run for every execution.
+* Every execution receives a fresh [`TestContext`][], abort signal, assertion
+  plan, mock tracker, and set of subtests. Module state and external resources
+  are shared between executions.
+* A failed execution does not stop the remaining executions. Any unexpected
+  failure fails the run, and a later success does not remove an earlier failure.
+* A statically skipped test produces one skipped result per execution.
+* Each execution counts as one subtest in the parent's [assertion plan][].
+* Test files are loaded once. Only registered tests are repeated.
+
+```mjs
+import { after, before, describe, it } from 'node:test';
+import { createServer } from 'node:http';
+
+describe('server', { repeat: 1000, concurrency: 10 }, () => {
+  let server;
+  before(() => {
+    server = createServer((req, res) => res.end('ok')).listen(0);
+  });
+  after(() => server.close());
+
+  it('serves requests', async () => {
+    const res = await fetch(`http://localhost:${server.address().port}`);
+    if (await res.text() !== 'ok') {
+      throw new Error('unexpected response');
+    }
+  });
+});
+```
+
+```cjs
+const { after, before, describe, it } = require('node:test');
+const { createServer } = require('node:http');
+
+describe('server', { repeat: 1000, concurrency: 10 }, () => {
+  let server;
+  before(() => {
+    server = createServer((req, res) => res.end('ok')).listen(0);
+  });
+  after(() => server.close());
+
+  it('serves requests', async () => {
+    const res = await fetch(`http://localhost:${server.address().port}`);
+    if (await res.text() !== 'ok') {
+      throw new Error('unexpected response');
+    }
+  });
+});
+```
+
+When the repeat count is greater than `1`, the built-in reporters add a
+one-based `[index/count]` suffix to the name of every execution, for example
+`serves requests [3/1000]`. Test events carry a `repetition` object that
+custom reporters can use to group executions. The test summary counts each
+execution as one test.
+
+All executions of a test compare against the same snapshots. Each execution
+starts counting its snapshot assertions from the beginning, so snapshots that
+were recorded without repetition remain valid. Snapshots shared by different
+tests with the same name are still assigned in the order their assertions run.
+
+Snapshot update mode executes every test once. With
+[`--test-update-snapshots`][], `repeat` options on tests and suites are
+validated but ignored, and the test runner reports a diagnostic when a count
+greater than `1` is reduced to `1`. [`--experimental-test-repeat`][] and the
+`repeat` option of [`run()`][] cannot be greater than `1` in update mode. Run the
+tests again without update mode to check them across repetitions:
+
+```bash
+node --test --test-update-snapshots
+node --test --experimental-test-repeat=10
+```
+
 ## `describe()` and `it()` aliases
 
 Suites and tests can also be written using the `describe()` and `it()`
@@ -896,6 +1020,8 @@ test runner functionality:
 
 * `--test` - Prevented to avoid recursive test execution
 * `--experimental-test-coverage` - Managed by the test runner
+* `--experimental-test-repeat` - The resolved repeat count is managed by the
+  parent process and propagated to child processes
 * `--experimental-test-tag-filter` - Filter expressions are validated by the parent
   process and re-emitted to child processes
 * `--watch` - Watch mode is handled at the parent level
@@ -1445,7 +1571,7 @@ added:
   - v19.6.0
   - v18.15.0
 changes:
-  - version: REPLACEME
+  - version: v27.0.0-alpha.0.4.0
     pr-url: https://github.com/nodejs/node/pull/68100
     description: Added the `tree` reporter.
   - version: v23.0.0
@@ -1729,6 +1855,9 @@ added:
   - v18.9.0
   - v16.19.0
 changes:
+  - version: v27.0.0-alpha.0.5.0
+    pr-url: https://github.com/nodejs/node/pull/68082
+    description: Added the experimental `repeat` option.
   - version:
      - v27.0.0-alpha.0.0.0
      - v26.14.0
@@ -1853,6 +1982,11 @@ changes:
     and setting this option also enables randomization. The value must be an
     integer between `0` and `4294967295`.
     **Default:** `undefined`.
+  * `repeat` {integer} The default total number of times to execute each test,
+    including the first execution. This option is experimental. Test and suite
+    `repeat` options take precedence. This option cannot be greater than `1`
+    when snapshots are being updated. See [repeating tests][].
+    **Default:** The value of [`--experimental-test-repeat`][], or `1`.
   * `rerunFailuresFilePath` {string} A file path where the test runner will
     store the state of the tests to allow rerunning only the failed tests on a next run.
     see \[Rerunning failed tests]\[] for more information.
@@ -1931,6 +2065,10 @@ run({ files: [path.resolve('./tests/test.js')] })
 added:
   - v22.0.0
   - v20.13.0
+changes:
+  - version: v27.0.0-alpha.0.5.0
+    pr-url: https://github.com/nodejs/node/pull/68082
+    description: Added the experimental `repeat` option.
 -->
 
 * `name` {string} The name of the suite, which is displayed when reporting test
@@ -1985,6 +2123,9 @@ added:
   - v18.0.0
   - v16.17.0
 changes:
+  - version: v27.0.0-alpha.0.5.0
+    pr-url: https://github.com/nodejs/node/pull/68082
+    description: Added the experimental `repeat` option.
   - version:
      - v26.2.0
      - v24.19.0
@@ -2047,6 +2188,12 @@ changes:
     If the number of assertions run in the test does not match the number
     specified in the plan, the test will fail.
     **Default:** `undefined`.
+  * `repeat` {integer} The total number of times to execute the test,
+    including the first execution. This option is experimental. When used with
+    a suite, it sets the default count for the tests in that suite instead of
+    repeating the suite. See
+    [repeating tests][]. **Default:** The count of the nearest enclosing suite,
+    or the root count, or `1`.
   * `fn` {Function|AsyncFunction} The function under test. If provided, it will take
     precedence over the `fn` parameter.
   * `name` {string} The name of the test. If provided, it will take precedence over the
@@ -3630,6 +3777,9 @@ added:
   - v18.9.0
   - v16.19.0
 changes:
+  - version: v27.0.0-alpha.0.5.0
+    pr-url: https://github.com/nodejs/node/pull/68082
+    description: Added the experimental `repetition` property to events of repeated test executions.
   - version:
      - v26.6.0
      - v24.20.0
@@ -3692,6 +3842,7 @@ Global events are emitted once per test run:
 
 | Event                        | Notes                                |
 | ---------------------------- | ------------------------------------ |
+| [`'test:config'`][]          | Always the first event of the run.   |
 | [`'test:summary'`][]         | The final cumulative summary.        |
 | [`'test:coverage'`][]        | Only when code coverage is enabled.  |
 | [`'test:interrupted'`][]     | Only when the run receives `SIGINT`. |
@@ -3716,6 +3867,11 @@ subtests' status, not when its body begins executing; that moment is
                      node:test reporter event lifecycle
    main spine = DECLARATION order (buffered; matches source order)
    right side = EXECUTION order (emitted immediately); ◄ marks each twin
+
+  RUN START
+  ─────────
+   test:config       the configuration of the run, before any other event
+
 
   LEAF TEST
   ─────────
@@ -3847,6 +4003,14 @@ Emitted when code coverage is enabled and all tests have completed.
   * `parentId` {number|undefined} The `testId` of the enclosing test, or
     `undefined` for top-level tests. Lets custom reporters track lineage
     when concurrent siblings at the same nesting level interleave.
+  * `repetition` {Object|undefined} Present when the test is one execution of a
+    [repeated test][repeating tests] with a repeat count greater than `1`.
+    This property is experimental.
+    * `groupId` {number} The `testId` of the first execution of the group.
+      Shared by every execution of the same declaration within its parent.
+      Like `testId`, it is unique only within the test file's process.
+    * `index` {number} The zero-based index of this execution.
+    * `count` {number} The total number of executions in the group.
   * `tags` {string\[]} The flattened lowercased tags declared on the test
     and its ancestor suites, in declaration order. Empty for untagged tests.
     See [Test tags][].
@@ -3861,6 +4025,70 @@ Emitted when a test completes its execution.
 This event is not emitted in the same order as the tests are
 defined.
 The corresponding declaration ordered events are `'test:pass'` and `'test:fail'`.
+
+### Event: `'test:config'`
+
+<!-- YAML
+added: REPLACEME
+-->
+
+> Stability: 1 - Experimental
+
+* `data` {Object}
+  * `branchCoverage` {number|undefined} The minimum percent of covered branches.
+    `undefined` if code coverage is disabled.
+  * `concurrency` {number} The maximum number of test files, or of top-level
+    tests if the tests run in the current process, that run concurrently.
+  * `coverage` {boolean} Whether code coverage was requested.
+  * `coverageExcludeGlobs` {string\[]|undefined} The globs of the files excluded
+    from code coverage. `undefined` if there are none, or if code coverage is
+    disabled.
+  * `coverageIncludeAll` {boolean|undefined} Whether files that were not loaded
+    are included in code coverage. `undefined` if code coverage is disabled.
+  * `coverageIncludeGlobs` {string\[]|undefined} The globs of the files included
+    in code coverage. `undefined` if there are none, or if code coverage is
+    disabled.
+  * `functionCoverage` {number|undefined} The minimum percent of covered
+    functions. `undefined` if code coverage is disabled.
+  * `isolation` {string|undefined} The type of test isolation, either
+    `'process'` or `'none'`. `undefined` if `mode` is `'file'`.
+  * `lineCoverage` {number|undefined} The minimum percent of covered lines.
+    `undefined` if code coverage is disabled.
+  * `mode` {string} How the run was started. Possible values are:
+    * `'cli'`: Using the [`--test`][] flag.
+    * `'run'`: Using [`run()`][].
+    * `'file'`: By executing a file that uses the test runner directly, without
+      the [`--test`][] flag.
+  * `only` {boolean} Whether the run was configured to only execute tests that
+    have the `only` option set.
+  * `randomSeed` {number|undefined} The seed used to randomize the execution
+    order, including when it was generated by the test runner. `undefined` if the
+    order is not randomized.
+  * `repeat` {number} The default number of times each test is executed.
+  * `shard` {Object|undefined} The shard being executed. `undefined` if the tests
+    are not sharded.
+    * `index` {number} The one-based index of the shard.
+    * `total` {number} The total number of shards.
+  * `testNamePatterns` {string\[]|undefined} The string representations of the
+    regular expressions selecting the tests to run by name, such as `'/foo/i'`.
+    `undefined` if there are none.
+  * `testSkipPatterns` {string\[]|undefined} The string representations of the
+    regular expressions selecting the tests to skip by name. `undefined` if there
+    are none.
+  * `testTagFilters` {string\[]|undefined} The [tag filter][Test tags] expressions.
+    A test has to match all of them to run. `undefined` if there are none.
+  * `timeout` {number|undefined} The number of milliseconds after which the test
+    execution fails. `undefined` if there is no timeout.
+  * `watch` {boolean} Whether the test runner is in watch mode.
+
+Emitted once, before any other event, with the configuration in effect for the
+run. The values are resolved from the command-line flags, the configuration file
+and the options passed to [`run()`][], and include the defaults.
+
+In watch mode, this event is not emitted again when the tests are restarted.
+
+When tests run with process isolation, flags passed to the child processes using
+the `execArgv` option of [`run()`][] are not reflected in this event.
 
 ### Event: `'test:dequeue'`
 
@@ -3880,6 +4108,14 @@ The corresponding declaration ordered events are `'test:pass'` and `'test:fail'`
   * `parentId` {number|undefined} The `testId` of the enclosing test, or
     `undefined` for top-level tests. Lets custom reporters track lineage
     when concurrent siblings at the same nesting level interleave.
+  * `repetition` {Object|undefined} Present when the test is one execution of a
+    [repeated test][repeating tests] with a repeat count greater than `1`.
+    This property is experimental.
+    * `groupId` {number} The `testId` of the first execution of the group.
+      Shared by every execution of the same declaration within its parent.
+      Like `testId`, it is unique only within the test file's process.
+    * `index` {number} The zero-based index of this execution.
+    * `count` {number} The total number of executions in the group.
   * `tags` {string\[]} The flattened lowercased tags declared on the test
     and its ancestor suites, in declaration order. Empty for untagged tests.
     See [Test tags][].
@@ -3942,6 +4178,14 @@ defined.
   * `parentId` {number|undefined} The `testId` of the enclosing test, or
     `undefined` for top-level tests. Lets custom reporters track lineage
     when concurrent siblings at the same nesting level interleave.
+  * `repetition` {Object|undefined} Present when the test is one execution of a
+    [repeated test][repeating tests] with a repeat count greater than `1`.
+    This property is experimental.
+    * `groupId` {number} The `testId` of the first execution of the group.
+      Shared by every execution of the same declaration within its parent.
+      Like `testId`, it is unique only within the test file's process.
+    * `index` {number} The zero-based index of this execution.
+    * `count` {number} The total number of executions in the group.
   * `tags` {string\[]} The flattened lowercased tags declared on the test
     and its ancestor suites, in declaration order. Empty for untagged tests.
     See [Test tags][].
@@ -3978,6 +4222,14 @@ Emitted when a test is enqueued for execution.
   * `parentId` {number|undefined} The `testId` of the enclosing test, or
     `undefined` for top-level tests. Lets custom reporters track lineage
     when concurrent siblings at the same nesting level interleave.
+  * `repetition` {Object|undefined} Present when the test is one execution of a
+    [repeated test][repeating tests] with a repeat count greater than `1`.
+    This property is experimental.
+    * `groupId` {number} The `testId` of the first execution of the group.
+      Shared by every execution of the same declaration within its parent.
+      Like `testId`, it is unique only within the test file's process.
+    * `index` {number} The zero-based index of this execution.
+    * `count` {number} The total number of executions in the group.
   * `tags` {string\[]} The flattened lowercased tags declared on the test
     and its ancestor suites, in declaration order. Empty for untagged tests.
     See [Test tags][].
@@ -4012,6 +4264,14 @@ added:
       `undefined` if the test was run through the REPL.
     * `name` {string} The test name.
     * `nesting` {number} The nesting level of the test.
+    * `repetition` {Object|undefined} Present when the test is one execution of
+      a [repeated test][repeating tests] with a repeat count greater than `1`.
+      This property is experimental.
+      * `groupId` {number} The `testId` of the first execution of the group.
+        Shared by every execution of the same declaration within its parent.
+        Like `testId`, it is unique only within the test file's process.
+      * `index` {number} The zero-based index of this execution.
+      * `count` {number} The total number of executions in the group.
 
 Emitted when the test runner is interrupted by a `SIGINT` signal (e.g., when
 pressing <kbd>Ctrl</kbd>+<kbd>C</kbd>). The event contains information about
@@ -4048,6 +4308,14 @@ added:
   * `nesting` {number} The nesting level of the test.
   * `parentId` {number|undefined} The `testId` of the enclosing test, or
     `undefined` for top-level tests.
+  * `repetition` {Object|undefined} Present when the test is one execution of a
+    [repeated test][repeating tests] with a repeat count greater than `1`.
+    This property is experimental.
+    * `groupId` {number} The `testId` of the first execution of the group.
+      Shared by every execution of the same declaration within its parent.
+      Like `testId`, it is unique only within the test file's process.
+    * `index` {number} The zero-based index of this execution.
+    * `count` {number} The total number of executions in the group.
   * `testId` {number} A numeric identifier for the test instance that emitted
     the log message.
 
@@ -4081,6 +4349,14 @@ making it suitable for reporters that render test output unbuffered.
   * `parentId` {number|undefined} The `testId` of the enclosing test, or
     `undefined` for top-level tests. Lets custom reporters track lineage
     when concurrent siblings at the same nesting level interleave.
+  * `repetition` {Object|undefined} Present when the test is one execution of a
+    [repeated test][repeating tests] with a repeat count greater than `1`.
+    This property is experimental.
+    * `groupId` {number} The `testId` of the first execution of the group.
+      Shared by every execution of the same declaration within its parent.
+      Like `testId`, it is unique only within the test file's process.
+    * `index` {number} The zero-based index of this execution.
+    * `count` {number} The total number of executions in the group.
   * `tags` {string\[]} The flattened lowercased tags declared on the test
     and its ancestor suites, in declaration order. Empty for untagged tests.
     See [Test tags][].
@@ -4134,6 +4410,14 @@ defined.
   * `parentId` {number|undefined} The `testId` of the enclosing test, or
     `undefined` for top-level tests. Lets custom reporters track lineage
     when concurrent siblings at the same nesting level interleave.
+  * `repetition` {Object|undefined} Present when the test is one execution of a
+    [repeated test][repeating tests] with a repeat count greater than `1`.
+    This property is experimental.
+    * `groupId` {number} The `testId` of the first execution of the group.
+      Shared by every execution of the same declaration within its parent.
+      Like `testId`, it is unique only within the test file's process.
+    * `index` {number} The zero-based index of this execution.
+    * `count` {number} The total number of executions in the group.
   * `tags` {string\[]} The flattened lowercased tags declared on the test
     and its ancestor suites, in declaration order. Empty for untagged tests.
     See [Test tags][].
@@ -5003,6 +5287,9 @@ added:
   - v18.0.0
   - v16.17.0
 changes:
+  - version: v27.0.0-alpha.0.5.0
+    pr-url: https://github.com/nodejs/node/pull/68082
+    description: Added the experimental `repeat` option.
   - version:
      - v26.2.0
      - v24.19.0
@@ -5052,6 +5339,12 @@ changes:
     If the number of assertions run in the test does not match the number
     specified in the plan, the test will fail.
     **Default:** `undefined`.
+  * `repeat` {integer} The total number of times to execute the test,
+    including the first execution. This option is experimental. When used with
+    a suite, it sets the default count for the tests in that suite instead of
+    repeating the suite. See
+    [repeating tests][]. **Default:** The count of the nearest enclosing suite,
+    or the root count, or `1`.
 * `fn` {Function|AsyncFunction} The function under test. The first argument
   to this function is a [`TestContext`][] object. If the test uses callbacks,
   the callback function is passed as the second argument. **Default:** A no-op
@@ -5242,10 +5535,132 @@ test.describe('my suite', (suite) => {
 });
 ```
 
+### `context.before([fn][, options])`
+
+<!-- YAML
+added: REPLACEME
+-->
+
+* `fn` {Function|AsyncFunction} The hook function. The first argument
+  to this function is a [`SuiteContext`][] object. If the hook uses callbacks,
+  the callback function is passed as the second argument. **Default:** A no-op
+  function.
+* `options` {Object} Configuration options for the hook. The following
+  properties are supported:
+  * `signal` {AbortSignal} Allows aborting an in-progress hook.
+  * `timeout` {number} A number of milliseconds the hook will fail after.
+    If unspecified, subtests inherit this value from their parent.
+    **Default:** `Infinity`.
+
+This function registers a hook that runs before the tests of the current suite. It behaves
+like [`before()`][] called inside the suite function.
+
+### `context.beforeEach([fn][, options])`
+
+<!-- YAML
+added: REPLACEME
+-->
+
+* `fn` {Function|AsyncFunction} The hook function. The first argument
+  to this function is a [`TestContext`][] object. If the hook uses callbacks,
+  the callback function is passed as the second argument. **Default:** A no-op
+  function.
+* `options` {Object} Configuration options for the hook. The following
+  properties are supported:
+  * `signal` {AbortSignal} Allows aborting an in-progress hook.
+  * `timeout` {number} A number of milliseconds the hook will fail after.
+    If unspecified, subtests inherit this value from their parent.
+    **Default:** `Infinity`.
+
+This function registers a hook that runs before each test in the current suite. It behaves
+like [`beforeEach()`][] called inside the suite function.
+
+```js
+test.describe('my suite', (suite) => {
+  suite.beforeEach((t) => {
+    t.value = 42;
+  });
+
+  suite.test('my test', (t) => {
+    // t.value is 42 here.
+  });
+});
+```
+
+### `context.after([fn][, options])`
+
+<!-- YAML
+added: REPLACEME
+-->
+
+* `fn` {Function|AsyncFunction} The hook function. The first argument
+  to this function is a [`SuiteContext`][] object. If the hook uses callbacks,
+  the callback function is passed as the second argument. **Default:** A no-op
+  function.
+* `options` {Object} Configuration options for the hook. The following
+  properties are supported:
+  * `signal` {AbortSignal} Allows aborting an in-progress hook.
+  * `timeout` {number} A number of milliseconds the hook will fail after.
+    If unspecified, subtests inherit this value from their parent.
+    **Default:** `Infinity`.
+
+This function registers a hook that runs after the tests of the current suite have finished. It behaves
+like [`after()`][] called inside the suite function.
+
+### `context.afterEach([fn][, options])`
+
+<!-- YAML
+added: REPLACEME
+-->
+
+* `fn` {Function|AsyncFunction} The hook function. The first argument
+  to this function is a [`TestContext`][] object. If the hook uses callbacks,
+  the callback function is passed as the second argument. **Default:** A no-op
+  function.
+* `options` {Object} Configuration options for the hook. The following
+  properties are supported:
+  * `signal` {AbortSignal} Allows aborting an in-progress hook.
+  * `timeout` {number} A number of milliseconds the hook will fail after.
+    If unspecified, subtests inherit this value from their parent.
+    **Default:** `Infinity`.
+
+This function registers a hook that runs after each test in the current suite. It behaves
+like [`afterEach()`][] called inside the suite function.
+
+### `context.test([name][, options][, fn])`
+
+<!-- YAML
+added: REPLACEME
+-->
+
+* `name` {string} The name of the test, which is displayed when reporting test
+  results. **Default:** The `name` property of `fn`, or `'<anonymous>'` if `fn`
+  does not have a name.
+* `options` {Object} Configuration options for the test. This supports the
+  same options as [`test([name][, options][, fn])`][`test()`].
+* `fn` {Function|AsyncFunction} The function under test. The first argument
+  to this function is a [`TestContext`][] object. If the test uses callbacks,
+  the callback function is passed as the second argument. **Default:** A no-op
+  function.
+* Returns: {Promise} Immediately fulfilled with `undefined`.
+
+This function declares a test in the current suite. It behaves like
+[`test()`][] called inside the suite function: the test runs after the suite
+function has returned, so the returned promise does not need to be awaited.
+
+```js
+test.describe('my suite', (suite) => {
+  suite.test('my test', (t) => {
+    // Some relevant assertion here
+  });
+});
+```
+
 [HTML structured clone algorithm]: https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm
 [TAP]: https://testanything.org/
 [Test tags]: #test-tags
 [`'test:complete'`]: #event-testcomplete
+[`'test:config'`]: #event-testconfig
 [`'test:coverage'`]: #event-testcoverage
 [`'test:dequeue'`]: #event-testdequeue
 [`'test:diagnostic'`]: #event-testdiagnostic
@@ -5263,7 +5678,8 @@ test.describe('my suite', (suite) => {
 [`'test:watch:restarted'`]: #event-testwatchrestarted
 [`--experimental-test-coverage`]: cli.md#--experimental-test-coverage
 [`--experimental-test-module-mocks`]: cli.md#--experimental-test-module-mocks
-[`--experimental-test-tag-filter`]: cli.md#--experimental-test-tag-filtertag
+[`--experimental-test-repeat`]: cli.md#--experimental-test-repeat
+[`--experimental-test-tag-filter`]: cli.md#--experimental-test-tag-filterexpr
 [`--import`]: cli.md#--importmodule
 [`--no-strip-types`]: cli.md#--no-strip-types
 [`--test-concurrency`]: cli.md#--test-concurrency
@@ -5287,12 +5703,17 @@ test.describe('my suite', (suite) => {
 [`SuiteContext`]: #class-suitecontext
 [`TestContext`]: #class-testcontext
 [`TracingChannel`]: diagnostics_channel.md#class-tracingchannel
+[`after()`]: #afterfn-options
+[`afterEach()`]: #aftereachfn-options
 [`assert.deepStrictEqual()`]: assert.md#assertdeepstrictequalactual-expected-message
 [`assert.throws`]: assert.md#assertthrowsfn-error-message
+[`before()`]: #beforefn-options
+[`beforeEach()`]: #beforeeachfn-options
 [`context.diagnostic`]: #contextdiagnosticmessage
 [`context.log`]: #contextlogmessage-data
 [`context.skip`]: #contextskipmessage
 [`context.tags`]: #contexttags
+[`context.test()`]: #contexttestname-options-fn
 [`context.todo`]: #contexttodomessage
 [`describe()`]: #describename-options-fn
 [`diagnostics_channel`]: diagnostics_channel.md
@@ -5301,11 +5722,14 @@ test.describe('my suite', (suite) => {
 [`run()`]: #runoptions
 [`suite()`]: #suitename-options-fn
 [`test()`]: #testname-options-fn
+[assertion plan]: #contextplancountoptions
 [code coverage]: #collecting-code-coverage
 [configuration files]: cli.md#--config-filepath---config-file
 [describe options]: #describename-options-fn
 [it options]: #testname-options-fn
 [module customization hooks]: module.md#customization-hooks
+[repeating tests]: #repeating-tests
+[rerunning failed tests]: #rerunning-failed-tests
 [running tests from the command line]: #running-tests-from-the-command-line
 [stream.compose]: stream.md#streamcomposestreams
 [subtests]: #subtests

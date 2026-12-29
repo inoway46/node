@@ -355,9 +355,13 @@
               "type": "boolean",
               "description": "experimental node:ffi module"
             },
+            "experimental-fileapi": {
+              "type": "boolean",
+              "description": "experimental File API globals"
+            },
             "experimental-global-navigator": {
               "type": "boolean",
-              "description": "expose experimental Navigator API on the global scope"
+              "description": "alias for --global-navigator"
             },
             "experimental-import-meta-resolve": {
               "type": "boolean",
@@ -366,6 +370,10 @@
             "experimental-import-text": {
               "type": "boolean",
               "description": "experimental support for importing source as text with import attributes"
+            },
+            "experimental-json5": {
+              "type": "boolean",
+              "description": "experimental node:formats/json5 module"
             },
             "experimental-jsonc": {
               "type": "boolean",
@@ -394,6 +402,10 @@
             "experimental-strip-private-modules": {
               "type": "boolean",
               "description": "Type-stripping for TypeScript files under node_modules belonging to packages marked \"private\": true"
+            },
+            "experimental-toml": {
+              "type": "boolean",
+              "description": "experimental node:formats/toml module"
             },
             "experimental-vfs": {
               "type": "boolean",
@@ -438,6 +450,10 @@
             "frozen-intrinsics": {
               "type": "boolean",
               "description": "experimental frozen intrinsics support"
+            },
+            "global-navigator": {
+              "type": "boolean",
+              "description": "expose Navigator API on the global scope"
             },
             "global-search-paths": {
               "type": "boolean",
@@ -1076,6 +1092,10 @@
             "experimental-test-module-mocks": {
               "type": "boolean",
               "description": "enable module mocking in the test runner"
+            },
+            "experimental-test-repeat": {
+              "type": "number",
+              "description": "run each test the given number of times"
             },
             "experimental-test-tag-filter": {
               "oneOf": [

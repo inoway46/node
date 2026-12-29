@@ -1530,6 +1530,17 @@ file in chunks.
 The number of file system events queued without being handled exceeded the size specified in
 `maxQueue` in `fs.watch()`.
 
+<a id="ERR_HEAP_PROFILE_HAVE_BEEN_STARTED"></a>
+
+### `ERR_HEAP_PROFILE_HAVE_BEEN_STARTED`
+
+<!-- YAML
+added: v24.9.0
+-->
+
+An attempt was made to start a sampling heap profile while one is already
+running in the same thread or worker.
+
 <a id="ERR_HEAP_PROFILE_NOT_STARTED"></a>
 
 ### `ERR_HEAP_PROFILE_NOT_STARTED`
@@ -2165,6 +2176,17 @@ An invalid HTTP token was supplied.
 ### `ERR_INVALID_IP_ADDRESS`
 
 An IP address is not valid.
+
+<a id="ERR_INVALID_JSON5"></a>
+
+### `ERR_INVALID_JSON5`
+
+<!-- YAML
+added: REPLACEME
+-->
+
+The text passed to [`json5.parse()`][] is not valid JSON5. The message names
+the problem and its line and column.
 
 <a id="ERR_INVALID_MIME_SYNTAX"></a>
 
@@ -3431,6 +3453,12 @@ vector for denial-of-service attacks.
 
 An attempt was made to issue Server Name Indication from a TLS server-side
 socket, which is only valid from a client.
+
+<a id="ERR_TOML_PARSE"></a>
+
+### `ERR_TOML_PARSE`
+
+A TOML document passed to [`toml.parse()`][] is invalid.
 
 <a id="ERR_TRACE_EVENTS_CATEGORY_REQUIRED"></a>
 
@@ -4854,7 +4882,7 @@ An error occurred trying to allocate memory. This should never happen.
 [`"imports"`]: packages.md#imports
 [`'uncaughtException'`]: process.md#event-uncaughtexception
 [`--disable-proto=throw`]: cli.md#--disable-protomode
-[`--force-fips`]: cli.md#--force-fips
+[`--force-fips`]: cli.md#--force-fipsmode
 [`--no-addons`]: cli.md#--no-addons
 [`--unhandled-rejections`]: cli.md#--unhandled-rejectionsmode
 [`--vfs-load`]: cli.md#--vfs-loadsource
@@ -4909,6 +4937,7 @@ An error occurred trying to allocate memory. This should never happen.
 [`hash.update()`]: crypto.md#hashupdatedata-inputencoding
 [`http`]: http.md
 [`https`]: https.md
+[`json5.parse()`]: formats.md#json5parsetext-reviver
 [`libuv Error handling`]: https://docs.libuv.org/en/v1.x/errors.html
 [`mac.update()`]: crypto.md#macupdatedata-inputencoding
 [`net.Server`]: net.md#class-netserver
@@ -4937,6 +4966,7 @@ An error occurred trying to allocate memory. This should never happen.
 [`stream.write()`]: stream.md#writablewritechunk-encoding-callback
 [`subprocess.kill()`]: child_process.md#subprocesskillsignal
 [`subprocess.send()`]: child_process.md#subprocesssendmessage-sendhandle-options-callback
+[`toml.parse()`]: formats.md#tomlparseinput-options
 [`url.parse()`]: url.md#urlparseurlstring-parsequerystring-slashesdenotehost
 [`util.getSystemErrorName(error.errno)`]: util.md#utilgetsystemerrornameerr
 [`util.inspect()`]: util.md#utilinspectobject-options
