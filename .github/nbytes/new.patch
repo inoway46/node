@@ -1,0 +1,75 @@
+--- a/deps/nbytes/include/nbytes.h
++++ b/deps/nbytes/include/nbytes.h
+@@ -7,6 +7,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <string>
++#include <type_traits>
+ 
+ namespace nbytes {
+ 
+@@ -266,7 +267,7 @@
+  public:
+   Vector(T *data, size_t length, bool isForward)
+       : start_(data), length_(length), is_forward_(isForward) {
+-    CHECK(length > 0 && data != nullptr);
++    if (length == 0 || data == nullptr) abort();
+   }
+ 
+   // Returns the start of the memory range.
+@@ -280,10 +281,14 @@
+   // In the latter case, v[0] corresponds to the *end* of the memory range.
+   bool forward() const { return is_forward_; }
+ 
+-  // Access individual vector elements - checks bounds in debug mode.
+-  T &operator[](size_t index) const {
++  // The underlying byte buffer may start at an unaligned address.
++  std::remove_cv_t<T> operator[](size_t index) const {
+     NBYTES_ASSERT_TRUE(index < length_);
+-    return start_[is_forward_ ? index : (length_ - index - 1)];
++    const size_t offset = is_forward_ ? index : (length_ - index - 1);
++    std::remove_cv_t<T> value;
++    memcpy(&value, reinterpret_cast<const char *>(start_) + offset * sizeof(T),
++           sizeof(T));
++    return value;
+   }
+ 
+  private:
+@@ -455,6 +460,7 @@
+   // For speed, search for the more `rare` of the two bytes in pattern[0]
+   // using memchr / memrchr (which are much faster than a simple for loop).
+   const uint8_t search_byte = GetHighestValueByte(pattern_first_char);
++  const char *subject_start = reinterpret_cast<const char *>(subject.start());
+   size_t pos = index;
+   do {
+     const size_t bytes_to_search = (max_n - pos) * sizeof(Char);
+@@ -463,19 +469,22 @@
+       // Assert that bytes_to_search won't overflow
+       NBYTES_ASSERT_TRUE(pos <= max_n);
+       NBYTES_ASSERT_TRUE(max_n - pos <= SIZE_MAX / sizeof(Char));
+-      void_pos = memchr(subject.start() + pos, search_byte, bytes_to_search);
++      void_pos = memchr(subject_start + pos * sizeof(Char), search_byte,
++                        bytes_to_search);
+     } else {
+       NBYTES_ASSERT_TRUE(pos <= subject.length());
+       NBYTES_ASSERT_TRUE(subject.length() - pos <= SIZE_MAX / sizeof(Char));
+-      void_pos = MemrchrFill(subject.start() + pattern.length() - 1,
+-                             search_byte, bytes_to_search);
++      void_pos =
++          MemrchrFill(subject_start + (pattern.length() - 1) * sizeof(Char),
++                      search_byte, bytes_to_search);
+     }
+-    const Char *char_pos = static_cast<const Char *>(void_pos);
+-    if (char_pos == nullptr) return subject.length();
++    if (void_pos == nullptr) return subject.length();
+ 
+     // Then, for each match, verify that the full two bytes match pattern[0].
+-    char_pos = AlignDown(char_pos, sizeof(Char));
+-    size_t raw_pos = static_cast<size_t>(char_pos - subject.start());
++    // Code unit boundaries are relative to the subject's first byte.
++    const size_t byte_offset =
++        static_cast<const char *>(void_pos) - subject_start;
++    const size_t raw_pos = byte_offset / sizeof(Char);
+     pos = subject.forward() ? raw_pos : (subject.length() - raw_pos - 1);
+     if (subject[pos] == pattern_first_char) {
+       // Match found, hooray.

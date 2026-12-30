@@ -1,0 +1,74 @@
+# Fork only. Never include in an upstream PR.
+name: nbytes Linux x64
+on:
+  push:
+    branches: [ci/nbytes-linux-x64]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.repository == 'inoway46/node'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      CC: clang-19
+      CXX: clang++-19
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-clang
+        with:
+          clang-version: '19'
+      - name: Configure
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir results
+          sudo apt-get install -y ninja-build
+          test "$(uname -m)" = x86_64
+          { lscpu; "$CXX" --version; df -h .; } | tee results/environment.log
+          ./configure --ninja 2>&1 | tee results/configure.log
+      - name: Build and check all four variants
+        shell: bash
+        run: |
+          set -euo pipefail
+          for v in old new plain skip; do
+            echo "Building $v"
+            git restore -- deps/nbytes/include/nbytes.h src/node_buffer.cc
+            if [[ $v != old ]]; then
+              git apply ".github/nbytes/$v.patch"
+            fi
+            if [[ $v == plain || $v == skip ]]; then
+              git apply .github/nbytes/node.patch
+            fi
+            ninja -C out/Release -j4 node 2>&1 | tee "results/build-$v.log"
+            exe="results/node-$v"
+            cp out/Release/node "$exe"
+            "$exe" -p 'process.version + " " + process.arch'
+            sha256sum "$exe" | tee -a results/hashes.log
+            nm -C "$exe" | grep 'nbytes::stringsearch' > "results/$v.symbols" || true
+            objdump -Cd "$exe" | awk '/^[[:xdigit:]]+ <.*>:$/{show=($0 ~ /nbytes::stringsearch/)} show' > "results/$v.asm"
+            timeout 120 "$exe" test/parallel/test-buffer-indexof.js
+            timeout 120 "$exe" test/parallel/test-buffer-includes.js
+            if [[ $v != old ]]; then
+              timeout 30 "$exe" .github/nbytes/correctness.cjs
+            fi
+          done
+      - name: Benchmark on one CPU
+        shell: bash
+        run: |
+          set -euo pipefail
+          cpu=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
+          taskset -c "$cpu" python3 .github/nbytes/run.py 2>&1 | tee results/bench.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: nbytes-linux-x64
+          retention-days: 7
+          path: |
+            results/*
+            !results/node-*

@@ -1,0 +1,47 @@
+--- a/src/node_buffer.cc
++++ b/src/node_buffer.cc
+@@ -1141,23 +1141,20 @@
+     if constexpr (IsBigEndian()) {
+       StringBytes::InlineDecoder decoder;
+       if (decoder.Decode(env, needle, enc).IsNothing()) return;
+-      const uint16_t* decoded_string =
+-          reinterpret_cast<const uint16_t*>(decoder.out());
++      const auto* decoded_string = decoder.out();
+ 
+       if (decoded_string == nullptr)
+         return args.GetReturnValue().Set(-1);
+ 
+-      result = nbytes::SearchString(reinterpret_cast<const uint16_t*>(haystack),
+-                                    search_end / 2,
+-                                    decoded_string,
+-                                    decoder.size() / 2,
++      result = nbytes::SearchString<uint16_t>(
++          std::as_bytes(std::span(haystack, search_end / 2 * 2)),
++          std::as_bytes(std::span(decoder.out(), decoder.size() / 2 * 2)),
+                                     offset / 2,
+                                     is_forward);
+     } else {
+-      result = nbytes::SearchString(reinterpret_cast<const uint16_t*>(haystack),
+-                                    search_end / 2,
+-                                    needle_value.out(),
+-                                    needle_value.length(),
++      result = nbytes::SearchString<uint16_t>(
++          std::as_bytes(std::span(haystack, search_end / 2 * 2)),
++          std::as_bytes(std::span(needle_value.out(), needle_value.length())),
+                                     offset / 2,
+                                     is_forward);
+     }
+@@ -1240,10 +1237,9 @@
+     if (search_end < 2 || needle_length < 2) {
+       return args.GetReturnValue().Set(-1);
+     }
+-    result = nbytes::SearchString(reinterpret_cast<const uint16_t*>(haystack),
+-                                  search_end / 2,
+-                                  reinterpret_cast<const uint16_t*>(needle),
+-                                  needle_length / 2,
++    result = nbytes::SearchString<uint16_t>(
++          std::as_bytes(std::span(haystack, search_end / 2 * 2)),
++          std::as_bytes(std::span(needle, needle_length / 2 * 2)),
+                                   offset / 2,
+                                   is_forward);
+     result *= 2;

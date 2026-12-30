@@ -1,0 +1,157 @@
+--- a/deps/nbytes/include/nbytes.h
++++ b/deps/nbytes/include/nbytes.h
+@@ -6,7 +6,9 @@
+ #include <cstdint>
+ #include <cstdlib>
+ #include <cstring>
++#include <span>
+ #include <string>
++#include <type_traits>
+ 
+ namespace nbytes {
+ 
+@@ -264,30 +266,30 @@
+ template <typename T>
+ class Vector {
+  public:
+-  Vector(T *data, size_t length, bool isForward)
+-      : start_(data), length_(length), is_forward_(isForward) {
+-    CHECK(length > 0 && data != nullptr);
++  Vector(std::span<const std::byte> bytes, bool isForward)
++      : start_(bytes.data()), length_(bytes.size() / sizeof(T)),
++        is_forward_(isForward) {
++    if (bytes.empty() || bytes.size() % sizeof(T) != 0) abort();
+   }
+ 
+-  // Returns the start of the memory range.
+-  // For vector v this is NOT necessarily &v[0], see forward().
+-  const T *start() const { return start_; }
+-
+-  // Returns the length of the vector, in characters.
++  const std::byte *start() const { return start_; }
+   size_t length() const { return length_; }
+ 
+   // Returns true if the Vector is front-to-back, false if back-to-front.
+   // In the latter case, v[0] corresponds to the *end* of the memory range.
+   bool forward() const { return is_forward_; }
+ 
+-  // Access individual vector elements - checks bounds in debug mode.
+-  T &operator[](size_t index) const {
++  // The underlying byte buffer may start at an unaligned address.
++  std::remove_cv_t<T> operator[](size_t index) const {
+     NBYTES_ASSERT_TRUE(index < length_);
+-    return start_[is_forward_ ? index : (length_ - index - 1)];
++    const size_t offset = is_forward_ ? index : (length_ - index - 1);
++    std::remove_cv_t<T> value;
++    memcpy(&value, start_ + offset * sizeof(T), sizeof(T));
++    return value;
+   }
+ 
+  private:
+-  T *start_;
++  const std::byte *start_;
+   size_t length_;
+   bool is_forward_;
+ };
+@@ -434,9 +436,9 @@
+ #ifdef _GNU_SOURCE
+   return memrchr(haystack, needle, haystack_len);
+ #else
+-  const uint8_t *haystack8 = static_cast<const uint8_t *>(haystack);
++  const auto *haystack8 = static_cast<const std::byte *>(haystack);
+   for (size_t i = haystack_len - 1; i != static_cast<size_t>(-1); i--) {
+-    if (haystack8[i] == needle) {
++    if (haystack8[i] == std::byte{needle}) {
+       return haystack8 + i;
+     }
+   }
+@@ -455,6 +457,7 @@
+   // For speed, search for the more `rare` of the two bytes in pattern[0]
+   // using memchr / memrchr (which are much faster than a simple for loop).
+   const uint8_t search_byte = GetHighestValueByte(pattern_first_char);
++  const auto *subject_start = subject.start();
+   size_t pos = index;
+   do {
+     const size_t bytes_to_search = (max_n - pos) * sizeof(Char);
+@@ -463,19 +466,22 @@
+       // Assert that bytes_to_search won't overflow
+       NBYTES_ASSERT_TRUE(pos <= max_n);
+       NBYTES_ASSERT_TRUE(max_n - pos <= SIZE_MAX / sizeof(Char));
+-      void_pos = memchr(subject.start() + pos, search_byte, bytes_to_search);
++      void_pos = memchr(subject_start + pos * sizeof(Char), search_byte,
++                        bytes_to_search);
+     } else {
+       NBYTES_ASSERT_TRUE(pos <= subject.length());
+       NBYTES_ASSERT_TRUE(subject.length() - pos <= SIZE_MAX / sizeof(Char));
+-      void_pos = MemrchrFill(subject.start() + pattern.length() - 1,
+-                             search_byte, bytes_to_search);
++      void_pos =
++          MemrchrFill(subject_start + (pattern.length() - 1) * sizeof(Char),
++                      search_byte, bytes_to_search);
+     }
+-    const Char *char_pos = static_cast<const Char *>(void_pos);
+-    if (char_pos == nullptr) return subject.length();
++    if (void_pos == nullptr) return subject.length();
+ 
+     // Then, for each match, verify that the full two bytes match pattern[0].
+-    char_pos = AlignDown(char_pos, sizeof(Char));
+-    size_t raw_pos = static_cast<size_t>(char_pos - subject.start());
++    // Code unit boundaries are relative to the subject's first byte.
++    const size_t byte_offset =
++        static_cast<const std::byte *>(void_pos) - subject_start;
++    const size_t raw_pos = byte_offset / sizeof(Char);
+     pos = subject.forward() ? raw_pos : (subject.length() - raw_pos - 1);
+     if (subject[pos] == pattern_first_char) {
+       // Match found, hooray.
+@@ -503,7 +509,7 @@
+     pos = MemrchrFill(subject.start() + pattern.length() - 1,
+                       pattern_first_char, max_n - index);
+   }
+-  const uint8_t *char_pos = static_cast<const uint8_t *>(pos);
++  const auto *char_pos = static_cast<const std::byte *>(pos);
+   if (char_pos == nullptr) {
+     return subj_len;
+   }
+@@ -811,17 +817,19 @@
+ }  // namespace stringsearch
+ 
+ template <typename Char>
+-size_t SearchString(const Char *haystack, size_t haystack_length,
+-                    const Char *needle, size_t needle_length,
++size_t SearchString(std::span<const std::byte> haystack,
++                    std::span<const std::byte> needle,
+                     size_t start_index, bool is_forward) {
++  // Both spans contain complete code units. Indices count code units.
++  const size_t haystack_length = haystack.size() / sizeof(Char);
++  const size_t needle_length = needle.size() / sizeof(Char);
+   if (haystack_length < needle_length) return haystack_length;
+   // To do a reverse search (lastIndexOf instead of indexOf) without redundant
+   // code, create two vectors that are reversed views into the input strings.
+   // For example, v_needle[0] would return the *last* character of the needle.
+   // So we're searching for the first instance of rev(needle) in rev(haystack)
+-  stringsearch::Vector<const Char> v_needle(needle, needle_length, is_forward);
+-  stringsearch::Vector<const Char> v_haystack(haystack, haystack_length,
+-                                              is_forward);
++  stringsearch::Vector<const Char> v_needle(needle, is_forward);
++  stringsearch::Vector<const Char> v_haystack(haystack, is_forward);
+   size_t diff = haystack_length - needle_length;
+   size_t relative_start_index;
+   if (is_forward) {
+@@ -840,6 +848,17 @@
+   return is_forward ? pos : (haystack_length - needle_length - pos);
+ }
+ 
++template <typename Char>
++size_t SearchString(const Char *haystack, size_t haystack_length,
++                    const Char *needle, size_t needle_length,
++                    size_t start_index, bool is_forward) {
++  if (haystack_length < needle_length) return haystack_length;
++  if (!haystack || !needle) abort();
++  return SearchString<Char>(std::as_bytes(std::span(haystack, haystack_length)),
++                            std::as_bytes(std::span(needle, needle_length)),
++                            start_index, is_forward);
++}
++
+ template <size_t N>
+ size_t SearchString(const char *haystack, size_t haystack_length,
+                     const char (&needle)[N]) {
