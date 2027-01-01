@@ -1,0 +1,119 @@
+name: Compare V8 builds on Intel macOS
+on:
+  push:
+    branches: [ci/v8-clang-intel-20270101]
+
+permissions:
+  contents: read
+
+jobs:
+  tarball:
+    if: github.repository == 'inoway46/node'
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build the test-shared slim tarball
+        env:
+          DISTTYPE: nightly
+        run: |
+          export DATESTRING=$(date "+%Y-%m-%d")
+          export COMMIT=$(git rev-parse --short=10 "$GITHUB_SHA")
+          ./configure && make tar -j4 SKIP_XZ=1 SKIP_SHARED_DEPS=1 GZIP_COMPRESSION=6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: '*.tar.gz'
+          archive: false
+          retention-days: 1
+
+  v8:
+    needs: tarball
+    strategy:
+      fail-fast: false
+      matrix:
+        clang: [21, 23]
+    runs-on: macos-15-intel
+    name: V8 with Clang ${{ matrix.clang }}
+    env:
+      MAJOR: ${{ matrix.clang }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: tarballs
+          pattern: '*.tar.gz'
+          merge-multiple: true
+      - name: Record host and extract source
+        run: |
+          sw_vers
+          sysctl machdep.cpu.brand_string hw.ncpu hw.memsize
+          test "$(uname -m)" = x86_64
+          shasum -a 256 tarballs/*.tar.gz
+          tar xzf tarballs/*.tar.gz -C "$RUNNER_TEMP"
+          echo "TAR_DIR=$RUNNER_TEMP/$(basename tarballs/*.tar.gz .tar.gz)" >> "$GITHUB_ENV"
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
+        with:
+          extra_nix_config: sandbox = true
+          install_url: https://releases.nixos.org/nix/nix-2.35.6/install
+          install_sha256: 6f7bf206efb54cd4941fb274930dbc74fdfc16fcb06757ef261c8d7d69cfd60e
+      - name: Select compiler for the isolated CI V8 build
+        run: |
+          cd "$TAR_DIR"
+          cat > compare.nix <<'NIX'
+          { major }:
+          let
+            pkgs = import ./tools/nix/pkgs.nix {};
+            v8 = (import ./tools/nix/ci-shell.nix { ccache = null; }).v8Derivation;
+            selected = if major == "21" then v8 else
+              v8.override { stdenv = pkgs.llvmPackages_23.stdenv; };
+          in
+          assert pkgs.stdenv.hostPlatform.system == "x86_64-darwin";
+          selected.overrideAttrs (old: {
+            allowSubstitutes = false;
+            preBuild = (old.preBuild or "") + ''
+              clang++ --version
+              clang++ --version | grep -F 'clang version ${major}.'
+              echo "V8_START clang=${major} cores=$NIX_BUILD_CORES"
+              v8_start=$(date +%s)
+            '';
+            postBuild = ''
+              echo "V8_RESULT clang=${major} seconds=$(( $(date +%s) - v8_start ))"
+            '' + (old.postBuild or "");
+          })
+          NIX
+          drv=$(nix-instantiate ./compare.nix --argstr major "$MAJOR")
+          echo "V8_DRV=$drv" | tee -a "$GITHUB_ENV"
+          nix-store -q --references "$drv" | grep -E 'clang|source|ninja' || true
+      - name: Verify Clang version and first V8 compilation
+        run: |
+          cd "$RUNNER_TEMP"
+          # Expose a completed step while the same cold build continues.
+          nohup bash -c '
+            rc=0
+            nix-store --realise "$V8_DRV" || rc=$?
+            echo "$rc" > build.status.tmp
+            mv build.status.tmp build.status
+          ' </dev/null >build.log 2>&1 &
+          pid=$!
+          until grep -Eq '\[[0-9]+/[0-9]+\].*clang\+\+ .*deps/v8/' build.log; do
+            if ! kill -0 "$pid" 2>/dev/null || test -f build.status; then
+              tail -100 build.log
+              exit 1
+            fi
+            sleep 5
+          done
+          grep -F "V8_START clang=$MAJOR " build.log
+          grep -m1 -E '\[[0-9]+/[0-9]+\].*clang\+\+ .*deps/v8/' build.log
+      - name: Finish V8 build and report Ninja time
+        run: |
+          cd "$RUNNER_TEMP"
+          until test -f build.status; do
+            tail -1 build.log | cut -c1-180
+            sleep 60
+          done
+          tail -50 build.log
+          test "$(cat build.status)" = 0
+          grep -F "V8_RESULT clang=$MAJOR seconds=" build.log | tee -a "$GITHUB_STEP_SUMMARY"
