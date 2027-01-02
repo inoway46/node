@@ -882,6 +882,10 @@ class Heap final {
 #endif
   }
 
+#ifndef V8_COMPRESS_POINTERS
+  void SetPreReservedCodeRange(std::unique_ptr<CodeRange> code_range);
+#endif
+
   // The base of the code range if it exists or null address.
   inline Address code_range_base();
 

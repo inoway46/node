@@ -76,6 +76,7 @@
 #include "src/handles/persistent-handles.h"
 #include "src/handles/shared-object-conveyor-handles.h"
 #include "src/handles/traced-handles-inl.h"
+#include "src/heap/code-range.h"
 #include "src/heap/heap-inl.h"
 #include "src/heap/heap-layout-inl.h"
 #include "src/heap/heap-write-barrier.h"
@@ -10275,6 +10276,33 @@ Isolate* Isolate::Allocate() {
 Isolate* Isolate::Allocate(const IsolateGroup& group) {
   i::IsolateGroup* isolate_group = group.isolate_group_->Acquire();
   return reinterpret_cast<Isolate*>(i::Isolate::New(isolate_group));
+}
+
+// static
+Isolate* Isolate::TryAllocateWithCodeRange(
+    const IsolateGroup& group, const ResourceConstraints& constraints) {
+#ifdef V8_COMPRESS_POINTERS
+  // The CodeRange is shared by the IsolateGroup in this configuration.
+  return Allocate(group);
+#else
+  const size_t configured_size = constraints.code_range_size_in_bytes();
+  if (!i::kPlatformRequiresCodeRange || i::v8_flags.jitless) {
+    if (configured_size == 0) return Allocate(group);
+  }
+  const size_t requested_size =
+      configured_size == 0 ? i::kMaximalCodeRangeSize : configured_size;
+  auto code_range = std::make_unique<i::CodeRange>();
+  if (!code_range->InitReservation(group.isolate_group_->page_allocator(),
+                                   requested_size, false)) {
+    return nullptr;
+  }
+
+  Isolate* isolate = Allocate(group);
+  if (isolate == nullptr) return nullptr;
+  reinterpret_cast<i::Isolate*>(isolate)->heap()->SetPreReservedCodeRange(
+      std::move(code_range));
+  return isolate;
+#endif
 }
 
 IsolateGroup Isolate::GetGroup() const {

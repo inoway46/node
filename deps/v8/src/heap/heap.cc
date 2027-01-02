@@ -5680,6 +5680,14 @@ void Heap::DisableInlineAllocation() {
   FreeMainThreadLinearAllocationAreas();
 }
 
+#ifndef V8_COMPRESS_POINTERS
+void Heap::SetPreReservedCodeRange(std::unique_ptr<CodeRange> code_range) {
+  DCHECK(!code_range_);
+  DCHECK(code_range->IsReserved());
+  code_range_ = std::move(code_range);
+}
+#endif
+
 void Heap::SetUp(LocalHeap* main_thread_local_heap) {
   DCHECK_NULL(main_thread_local_heap_);
   DCHECK_NULL(heap_allocator_);
@@ -5721,11 +5729,16 @@ void Heap::SetUp(LocalHeap* main_thread_local_heap) {
     code_range_ = isolate_->isolate_group()->EnsureCodeRange(requested_size);
 #else
     // Otherwise, each isolate has its own CodeRange, owned by the heap.
-    code_range_ = std::make_unique<CodeRange>();
-    if (!code_range_->InitReservation(isolate_->page_allocator(),
-                                      requested_size, false)) {
-      V8::FatalProcessOutOfMemory(
-          isolate_, "Failed to reserve virtual memory for CodeRange");
+    if (code_range_ == nullptr) {
+      code_range_ = std::make_unique<CodeRange>();
+      if (!code_range_->InitReservation(isolate_->page_allocator(),
+                                        requested_size, false)) {
+        V8::FatalProcessOutOfMemory(
+            isolate_, "Failed to reserve virtual memory for CodeRange");
+      }
+    } else {
+      DCHECK_EQ(code_range_->reservation()->size(),
+                std::max(requested_size, kMinimumCodeRangeSize));
     }
 #endif  // V8_COMPRESS_POINTERS
 

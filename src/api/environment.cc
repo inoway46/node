@@ -340,16 +340,21 @@ Isolate* NewIsolate(Isolate::CreateParams* params,
                     uv_loop_t* event_loop,
                     MultiIsolatePlatform* platform,
                     const SnapshotData* snapshot_data,
-                    const IsolateSettings& settings) {
+                    const IsolateSettings& settings,
+                    bool handle_code_range_failure) {
   IsolateGroup group = GetOrCreateIsolateGroup();
-  Isolate* isolate = Isolate::Allocate(group);
-  if (isolate == nullptr) return nullptr;
-
   if (snapshot_data != nullptr) {
     SnapshotBuilder::InitializeIsolateParams(snapshot_data, params);
   }
 
   UseFirstSnapshot(params);
+  SetIsolateCreateParamsForNode(params);
+
+  Isolate* isolate = handle_code_range_failure
+                         ? Isolate::TryAllocateWithCodeRange(group,
+                                                             params->constraints)
+                         : Isolate::Allocate(group);
+  if (isolate == nullptr) return nullptr;
 
   // Register the isolate on the platform before the isolate gets initialized,
   // so that the isolate can access the platform during initialization.
@@ -363,7 +368,6 @@ Isolate* NewIsolate(Isolate::CreateParams* params,
     params->cpp_heap = settings.cpp_heap;
   }
 
-  SetIsolateCreateParamsForNode(params);
   Isolate::Initialize(isolate, *params);
   SetIsolateUpForNode(isolate, settings);
 

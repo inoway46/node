@@ -184,7 +184,7 @@ class WorkerThreadData {
     w->UpdateResourceConstraints(&params.constraints);
     params.array_buffer_allocator_shared = allocator;
     Isolate* isolate =
-        NewIsolate(&params, &loop_, w->platform_, w->snapshot_data());
+        NewIsolate(&params, &loop_, w->platform_, w->snapshot_data(), {}, true);
     if (isolate == nullptr) {
       // TODO(joyeecheung): maybe this should be kBootstrapFailure instead?
       w->Exit(ExitCode::kGenericUserError,
@@ -1394,8 +1394,8 @@ void Worker::Exit(ExitCode code,
     custom_error_str_ = error_message;
   }
 
+  exit_code_ = code;
   if (env_ != nullptr) {
-    exit_code_ = code;
     Stop(env_);
   } else {
     stopped_ = true;

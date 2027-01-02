@@ -738,6 +738,17 @@ class V8_EXPORT Isolate {
   static Isolate* Allocate(const IsolateGroup& group);
 
   /**
+   * Reserves the CodeRange before allocating the Isolate. Returns nullptr if
+   * the reservation fails, without creating an Isolate. Other allocation
+   * failures during initialization remain fatal.
+   *
+   * When pointer compression is enabled, the CodeRange is shared by the
+   * IsolateGroup and this method uses the regular allocation path.
+   */
+  static Isolate* TryAllocateWithCodeRange(
+      const IsolateGroup& group, const ResourceConstraints& constraints);
+
+  /**
    * Return the group for this isolate.
    */
   IsolateGroup GetGroup() const;
