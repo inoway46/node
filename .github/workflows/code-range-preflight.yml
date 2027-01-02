@@ -8,7 +8,25 @@ permissions:
   contents: read
 
 jobs:
+  smoke:
+    if: github.repository == 'inoway46/node'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Verify CodeRange reproducer on released Node.js
+        run: |
+          ulimit -c 0
+          node .github/scripts/check-code-range.cjs crash
+
   linux-x64:
+    needs: smoke
     if: github.repository == 'inoway46/node'
     runs-on: ubuntu-26.04
     timeout-minutes: 360
@@ -49,30 +67,12 @@ jobs:
       - name: Build Node.js
         run: make build-ci -j4 V=1 CONFIG_FLAGS="--error-on-warn --v8-enable-temporal-support"
       - name: Check test prerequisites
-        run: |
-          ./out/Release/node <<'JS'
-          const assert = require('node:assert/strict');
-          const common = require('./test/common');
-          assert.ok(common.isLinux && process.arch === 'x64' && !common.isASan &&
-                    !process.config.variables.v8_enable_pointer_compression);
-          JS
+        run: ./out/Release/node .github/scripts/check-code-range.cjs
       - name: Verify pre-fix CodeRange crash
         if: matrix.revision == 'before'
         run: |
           ulimit -c 0
-          ./out/Release/node <<'JS'
-          const assert = require('node:assert/strict');
-          const { spawnSync } = require('node:child_process');
-          const result = spawnSync('/bin/bash', [
-            '-c', 'ulimit -v 7864320 && exec "$@"', 'bash', process.execPath,
-            'test/parallel/test-worker-code-range-reservation-failure.js', 'child',
-          ], { encoding: 'utf8', timeout: 60_000 });
-          assert.ifError(result.error);
-          console.error(result.stderr);
-          console.log('Child signal:', result.signal);
-          assert.equal(result.signal, 'SIGABRT');
-          assert.match(result.stderr, /Failed to reserve virtual memory for CodeRange/);
-          JS
+          ./out/Release/node .github/scripts/check-code-range.cjs crash
       - name: Verify Worker error handling
         if: matrix.revision == 'after'
         run: ./out/Release/node test/parallel/test-worker-code-range-reservation-failure.js
