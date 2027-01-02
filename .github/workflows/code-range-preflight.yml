@@ -12,6 +12,10 @@ jobs:
     if: github.repository == 'inoway46/node'
     runs-on: ubuntu-26.04
     timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [before, after]
     env:
       CC: clang-23
       CXX: clang++-23
@@ -19,6 +23,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 10
+      - name: Restore pre-fix sources while keeping the regression test
+        if: matrix.revision == 'before'
+        run: |
+          base=$(git rev-parse --verify '529f08cf1be0020cbe87a5437c6d04bf6084cee2^1')
+          echo "Pre-fix commit $base"
+          git restore --source="$base" -- src deps/v8
+          git diff --exit-code "$base" -- src deps/v8
       - name: Install Clang 23
         run: |
           curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm.asc
@@ -36,5 +48,31 @@ jobs:
           allow-prereleases: true
       - name: Build Node.js
         run: make build-ci -j4 V=1 CONFIG_FLAGS="--error-on-warn --v8-enable-temporal-support"
+      - name: Check test prerequisites
+        run: |
+          ./out/Release/node <<'JS'
+          const assert = require('node:assert/strict');
+          const common = require('./test/common');
+          assert.ok(common.isLinux && process.arch === 'x64' && !common.isASan &&
+                    !process.config.variables.v8_enable_pointer_compression);
+          JS
+      - name: Verify pre-fix CodeRange crash
+        if: matrix.revision == 'before'
+        run: |
+          ulimit -c 0
+          ./out/Release/node <<'JS'
+          const assert = require('node:assert/strict');
+          const { spawnSync } = require('node:child_process');
+          const result = spawnSync('/bin/bash', [
+            '-c', 'ulimit -v 7864320 && exec "$@"', 'bash', process.execPath,
+            'test/parallel/test-worker-code-range-reservation-failure.js', 'child',
+          ], { encoding: 'utf8', timeout: 60_000 });
+          assert.ifError(result.error);
+          console.error(result.stderr);
+          console.log('Child signal:', result.signal);
+          assert.equal(result.signal, 'SIGABRT');
+          assert.match(result.stderr, /Failed to reserve virtual memory for CodeRange/);
+          JS
       - name: Verify Worker error handling
+        if: matrix.revision == 'after'
         run: ./out/Release/node test/parallel/test-worker-code-range-reservation-failure.js
